@@ -13,8 +13,11 @@ const path = require('path');
 const { Pool } = require('pg');
 
 const DATABASE_URL = process.env.DATABASE_URL;
-const SEED_FILE = path.join(__dirname, 'data', 'seed_backup.json');
-const LOCAL_DB_FILE = path.join(__dirname, 'data', 'local_db.json');
+const DEFAULT_DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : DEFAULT_DATA_DIR;
+const SEED_FILE = path.join(DEFAULT_DATA_DIR, 'seed_backup.json');
+const LOCAL_DB_FILE = path.join(DATA_DIR, 'local_db.json');
+const LOCAL_DB_BAK = path.join(DATA_DIR, 'local_db.bak.json');
 
 let pool = null;
 let isPostgres = false;
@@ -53,55 +56,80 @@ const MANAGED_TABLES = [
   'dismissed_recurrences'
 ];
 
+function writeJsonAtomic(filePath, dataObj) {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(dataObj, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function sanitizeDbCopy(sourceObj) {
+  const copy = JSON.parse(JSON.stringify(sourceObj || {}));
+  if (Array.isArray(copy.morgan_settings)) {
+    copy.morgan_settings.forEach(s => {
+      s.gemini_api_key = '';
+      s.telegram_bot_token = '';
+      s.whatsapp_access_token = '';
+    });
+  }
+  return copy;
+}
+
+function normalizeLocalDbShape(parsed) {
+  let dirty = false;
+  for (const tbl of MANAGED_TABLES) {
+    if (!Array.isArray(parsed[tbl])) {
+      parsed[tbl] = [];
+      dirty = true;
+    }
+  }
+  // Podar backups históricos para manter tamanho < 3MB
+  if (parsed.app_backups && parsed.app_backups.length > 5) {
+    parsed.app_backups.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    parsed.app_backups = parsed.app_backups.slice(0, 5);
+    dirty = true;
+  }
+  // Deduplicar app_users por email
+  if (parsed.app_users && parsed.app_users.length > 3) {
+    const uniqueUsers = [];
+    const seen = new Set();
+    for (const u of parsed.app_users) {
+      const email = (u.email || '').toLowerCase().trim();
+      if (!seen.has(email)) {
+        seen.add(email);
+        uniqueUsers.push(u);
+      }
+    }
+    parsed.app_users = uniqueUsers;
+    dirty = true;
+  }
+  return dirty;
+}
+
 /**
- * Carrega a base local a partir de local_db.json ou seed_backup.json
+ * Carrega a base local a partir de local_db.json, com fallback seguro para local_db.bak.json e seed_backup.json
+ * NUNCA descarta um local_db.json válido apenas por estar vazio ou com poucos registros.
  */
 function loadLocalDatabase() {
-  if (fs.existsSync(LOCAL_DB_FILE)) {
+  const candidates = [LOCAL_DB_FILE, LOCAL_DB_BAK];
+  for (const filePath of candidates) {
+    if (!fs.existsSync(filePath)) continue;
     try {
-      const content = fs.readFileSync(LOCAL_DB_FILE, 'utf-8');
-      localDb = JSON.parse(content);
-      
-      let dirty = false;
-      for (const tbl of MANAGED_TABLES) {
-        if (!Array.isArray(localDb[tbl])) {
-          localDb[tbl] = [];
-          dirty = true;
-        }
+      const content = fs.readFileSync(filePath, 'utf-8');
+      const parsed = JSON.parse(content);
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error(`Conteúdo inválido em ${path.basename(filePath)}`);
       }
-
-      // Se local_db.json estiver completamente vazio (sem contas e sem transações), regerar do seed_backup.json
-      const hasAnyData = (localDb.accounts && localDb.accounts.length > 0) || (localDb.transactions && localDb.transactions.length > 0);
-      if (!hasAnyData && fs.existsSync(SEED_FILE)) {
-        throw new Error('local_db.json vazio — restaurando automaticamente a partir do seed_backup.json');
-      }
-      // Podar backups históricos para manter tamanho < 3MB
-      if (localDb.app_backups && localDb.app_backups.length > 5) {
-        localDb.app_backups.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-        localDb.app_backups = localDb.app_backups.slice(0, 5);
-        dirty = true;
-      }
-      // Deduplicar app_users por email
-      if (localDb.app_users && localDb.app_users.length > 3) {
-        const uniqueUsers = [];
-        const seen = new Set();
-        for (const u of localDb.app_users) {
-          const email = (u.email || '').toLowerCase().trim();
-          if (!seen.has(email)) {
-            seen.add(email);
-            uniqueUsers.push(u);
-          }
-        }
-        localDb.app_users = uniqueUsers;
-        dirty = true;
-      }
-
-      if (dirty) {
+      localDb = parsed;
+      const dirty = normalizeLocalDbShape(localDb);
+      if (filePath === LOCAL_DB_BAK || dirty) {
+        console.warn(`[DB] Base carregada a partir de ${path.basename(filePath)}${dirty ? ' (normalizada)' : ''}. Sincronizando local_db.json.`);
         saveLocalDatabase();
       }
       return;
     } catch (e) {
-      console.warn('Erro ao ler local_db.json, regerando do seed:', e.message);
+      console.warn(`[DB] Erro ao ler ${path.basename(filePath)}:`, e.message);
     }
   }
 
@@ -134,26 +162,34 @@ function saveLocalDatabase() {
   try {
     const dir = path.dirname(LOCAL_DB_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(LOCAL_DB_FILE, JSON.stringify(localDb, null, 2), 'utf-8');
 
-    // Manter seed_backup.json sincronizado com dados vivos (sanitizando chaves/tokens para evitar bloqueio por scanner de segredos)
-    try {
-      const seedDir = path.dirname(SEED_FILE);
-      if (!fs.existsSync(seedDir)) fs.mkdirSync(seedDir, { recursive: true });
-      const sanitizedCopy = JSON.parse(JSON.stringify(localDb));
-      if (Array.isArray(sanitizedCopy.morgan_settings)) {
-        sanitizedCopy.morgan_settings.forEach(s => {
-          s.gemini_api_key = '';
-          s.telegram_bot_token = '';
-          s.whatsapp_access_token = '';
-        });
+    // Preservar cópia de segurança anterior antes de substituir atomicamente
+    if (fs.existsSync(LOCAL_DB_FILE)) {
+      try {
+        const prevRaw = fs.readFileSync(LOCAL_DB_FILE, 'utf-8');
+        const prevParsed = JSON.parse(prevRaw);
+        if (prevParsed && typeof prevParsed === 'object') {
+          writeJsonAtomic(LOCAL_DB_BAK, prevParsed);
+        }
+      } catch (bakErr) {
+        console.warn('[DB] Aviso ao atualizar local_db.bak.json:', bakErr.message);
       }
-      fs.writeFileSync(SEED_FILE, JSON.stringify(sanitizedCopy, null, 2), 'utf-8');
-    } catch (sErr) {
-      console.warn('Aviso: Não foi possível sincronizar seed_backup.json:', sErr.message);
+    }
+
+    writeJsonAtomic(LOCAL_DB_FILE, localDb);
+
+    // Sincronizar seed_backup.json apenas quando operando no diretório padrão (evita poluir o repositório em testes isolados)
+    const isUsingDefaultDir = path.resolve(DATA_DIR) === path.resolve(DEFAULT_DATA_DIR);
+    if (isUsingDefaultDir && process.env.DISABLE_SEED_SYNC !== '1') {
+      try {
+        const sanitizedCopy = sanitizeDbCopy(localDb);
+        writeJsonAtomic(SEED_FILE, sanitizedCopy);
+      } catch (sErr) {
+        console.warn('[DB] Aviso: Não foi possível sincronizar seed_backup.json:', sErr.message);
+      }
     }
   } catch (err) {
-    console.error('Erro ao salvar local_db.json:', err.message);
+    console.error('[DB] Erro ao salvar local_db.json:', err.message);
   }
 }
 
@@ -837,10 +873,101 @@ async function getStatus() {
   return {
     engine: isPostgres ? 'postgresql' : 'local_json_persisted',
     database_url_configured: !!DATABASE_URL,
+    data_dir: DATA_DIR,
+    storage_warning: !isPostgres
+      ? 'Persistência em arquivo local (configure DATABASE_URL ou volume persistente em /app/data no Coolify para sobreviver a redeploys)'
+      : null,
     total_transactions: counts.transactions || 0,
     total_accounts: counts.accounts || 0,
     counts
   };
+}
+
+/**
+ * Exporta snapshot completo sanitizado de todas as tabelas gerenciadas
+ */
+async function exportFullSnapshot() {
+  const snapshot = {
+    exported_at: new Date().toISOString(),
+    engine: isPostgres ? 'postgresql' : 'local_json_persisted'
+  };
+  for (const tbl of MANAGED_TABLES) {
+    const rows = await selectRows(tbl);
+    snapshot[tbl] = rows;
+  }
+  return sanitizeDbCopy(snapshot);
+}
+
+/**
+ * Importa snapshot JSON restaurando todas as tabelas financeiras com segurança
+ */
+async function importFullSnapshot(snapshotObj) {
+  if (!snapshotObj || typeof snapshotObj !== 'object') {
+    throw new Error('Arquivo de backup inválido ou vazio.');
+  }
+
+  const financeTables = [
+    'accounts',
+    'categories',
+    'cards',
+    'tags',
+    'fixed_items',
+    'transactions',
+    'paid_card_bills',
+    'dismissed_recurrences'
+  ];
+
+  const extractRows = (tbl) => {
+    if (Array.isArray(snapshotObj[tbl])) return snapshotObj[tbl];
+    if (snapshotObj.tables && snapshotObj.tables[tbl] && Array.isArray(snapshotObj.tables[tbl].records)) {
+      return snapshotObj.tables[tbl].records;
+    }
+    return null;
+  };
+
+  const hasAnyFinanceTable = financeTables.some(t => Array.isArray(extractRows(t)));
+  if (!hasAnyFinanceTable) {
+    throw new Error('O JSON enviado não contém tabelas válidas do Family Money.');
+  }
+
+  if (isPostgres && pool) {
+    for (const tbl of [...financeTables].reverse()) {
+      const rows = extractRows(tbl);
+      if (rows !== null) {
+        await pool.query(`DELETE FROM ${tbl}`);
+      }
+    }
+    for (const tbl of financeTables) {
+      const rows = extractRows(tbl);
+      if (Array.isArray(rows) && rows.length > 0) {
+        await insertRows(tbl, rows);
+      }
+      await pool.query(`SELECT setval('${tbl}_id_seq', (SELECT COALESCE(MAX(id), 1) FROM ${tbl}))`).catch(() => {});
+    }
+    if (Array.isArray(extractRows('app_users')) && extractRows('app_users').length > 0) {
+      await pool.query('DELETE FROM app_users');
+      await insertRows('app_users', extractRows('app_users'));
+      await pool.query(`SELECT setval('app_users_id_seq', (SELECT COALESCE(MAX(id), 1) FROM app_users))`).catch(() => {});
+    }
+  } else {
+    if (!localDb) loadLocalDatabase();
+    for (const tbl of financeTables) {
+      const rows = extractRows(tbl);
+      if (rows !== null) {
+        localDb[tbl] = rows;
+      }
+    }
+    const usersRows = extractRows('app_users');
+    if (Array.isArray(usersRows) && usersRows.length > 0) {
+      localDb.app_users = usersRows;
+    }
+    normalizeLocalDbShape(localDb);
+    saveLocalDatabase();
+  }
+
+  bumpDbVersion();
+  const status = await getStatus();
+  return { ok: true, counts: status.counts };
 }
 
 let memoryMorganSettingsCache = null;
@@ -968,5 +1095,7 @@ module.exports = {
   bumpDbVersion,
   getMorganSettings,
   updateMorganSettings,
+  exportFullSnapshot,
+  importFullSnapshot,
   MANAGED_TABLES
 };

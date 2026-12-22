@@ -11,7 +11,7 @@ const morganScheduler = require('./morgan-scheduler');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const APP_VERSION = '10.0';
+const APP_VERSION = '10.1';
 const BUILD_TIME = Date.now();
 
 // Habilitar CORS e Parse de JSON
@@ -41,6 +41,29 @@ app.get('/api/status', async (req, res) => {
     res.json({ ok: true, ...status });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Exportação e Importação portátil de backup completo (JSON sanitizado)
+app.get('/api/backup/export', async (req, res) => {
+  try {
+    const snapshot = await db.exportFullSnapshot();
+    const dateSlug = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="familymoney_backup_${dateSlug}.json"`);
+    res.send(JSON.stringify(snapshot, null, 2));
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/backup/import', async (req, res) => {
+  try {
+    const result = await db.importFullSnapshot(req.body);
+    broadcastDbChange('all', 'restore', null);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
   }
 });
 
@@ -397,7 +420,9 @@ function sendDynamicIndex(req, res) {
     // Injeção de versionamento dinâmico estrito anti-cache
     const cacheBuster = `v=${APP_VERSION}&_b=${BUILD_TIME}`;
     html = html.replace(/href="style\.css(\?[^"]*)?"/g, `href="style.css?${cacheBuster}"`);
+    html = html.replace(/href="fernly-theme\.css(\?[^"]*)?"/g, `href="fernly-theme.css?${cacheBuster}"`);
     html = html.replace(/src="app\.js(\?[^"]*)?"/g, `src="app.js?${cacheBuster}"`);
+    html = html.replace(/src="fernly-modules\.js(\?[^"]*)?"/g, `src="fernly-modules.js?${cacheBuster}"`);
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
@@ -447,11 +472,15 @@ app.use((err, req, res, next) => {
 
 // Inicialização com auto-detecção de banco e ativação do Agente Autônomo Morgan 24/7
 db.initDb().then(async () => {
-  await morganTelegram.startOrReloadTelegramBot();
-  morganWhatsApp.startWhatsAppSession(false).catch(err => {
-    console.warn('[MORGAN-WHATSAPP] Aviso na inicialização automática:', err.message);
-  });
-  morganScheduler.startMorganScheduler();
+  if (process.env.DISABLE_BOTS !== '1') {
+    await morganTelegram.startOrReloadTelegramBot();
+    morganWhatsApp.startWhatsAppSession(false).catch(err => {
+      console.warn('[MORGAN-WHATSAPP] Aviso na inicialização automática:', err.message);
+    });
+    morganScheduler.startMorganScheduler();
+  } else {
+    console.log('[FAMILY MONEY] Bots/Scheduler desabilitados (DISABLE_BOTS=1).');
+  }
   app.listen(PORT, () => {
     console.log(`[FAMILY MONEY] Servidor + Agente Autônomo Morgan 24/7 ativos na porta ${PORT}`);
   });

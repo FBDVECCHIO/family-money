@@ -342,28 +342,7 @@
               <!-- Preenchido via fernly-modules.js -->
             </div>
 
-            <!-- 2. FAIXA PROTAGONISTA: 6 CARDS DE PREVISÃO (Receita, Despesas Fixas, Cartões, Sobra, Projeção) -->
-            <section class="fy-forecast-section" id="fy-forecast-section">
-              <div class="fy-section-title-row">
-                <h3><i data-lucide="calendar-range" style="width: 16px; height: 16px; color: var(--fy-mark);"></i> Previsão dos Próximos 6 Meses</h3>
-                <span class="fy-section-hint">Clique em um mês para atualizar o detalhamento, os gráficos e os KPIs</span>
-              </div>
-              <div class="forecast-grid" id="forecast-cards-container">
-                <!-- Preenchido dinamicamente com 6 meses de projeção -->
-              </div>
-            </section>
-
-            <!-- 3. BENTO ANALYTICS FERNLY (Gráfico de Pílulas + Gauge + Melhor Cartão + Total Cartões) -->
-            <div class="fy-bento-analytics">
-              <div class="fy-widget-card" id="fy-pill-chart-box"></div>
-              <div class="fy-widget-card" id="fy-gauge-box"></div>
-              <div class="fy-right-stack">
-                <div class="fy-widget-card" id="fy-best-card-box"></div>
-                <div class="fy-widget-card fy-swirl" id="fy-cards-swirl-box"></div>
-              </div>
-            </div>
-
-            <!-- 4. FAIXA COMPACTA DE CONTAS BANCÁRIAS (Preserva IDs legados #sidebar-accounts / #sidebar-total-balance / #sidebar-cards) -->
+            <!-- 2. FAIXA COMPACTA DE CONTAS BANCÁRIAS (Elevada para visibilidade imediata dos saldos) -->
             <aside class="sidebar-info fy-accounts-strip">
               <div class="fy-section-title-row" style="margin-bottom: 4px;">
                 <h3><i data-lucide="wallet" style="width: 16px; height: 16px; color: var(--fy-mark);"></i> Nossas Contas</h3>
@@ -374,6 +353,27 @@
               </div>
               <div id="sidebar-cards" class="hide" aria-hidden="true"></div>
             </aside>
+
+            <!-- 3. FAIXA PROTAGONISTA: 6 CARDS DE PREVISÃO (Receita, Despesas Fixas, Cartões, Sobra, Projeção) -->
+            <section class="fy-forecast-section" id="fy-forecast-section">
+              <div class="fy-section-title-row">
+                <h3><i data-lucide="calendar-range" style="width: 16px; height: 16px; color: var(--fy-mark);"></i> Previsão dos Próximos 6 Meses</h3>
+                <span class="fy-section-hint">Clique em um mês para atualizar o detalhamento, os gráficos e os KPIs</span>
+              </div>
+              <div class="forecast-grid" id="forecast-cards-container">
+                <!-- Preenchido dinamicamente com 6 meses de projeção -->
+              </div>
+            </section>
+
+            <!-- 4. BENTO ANALYTICS FERNLY (Gráfico de Pílulas + Gauge + Melhor Cartão + Total Cartões) -->
+            <div class="fy-bento-analytics">
+              <div class="fy-widget-card" id="fy-pill-chart-box"></div>
+              <div class="fy-widget-card" id="fy-gauge-box"></div>
+              <div class="fy-right-stack">
+                <div class="fy-widget-card" id="fy-best-card-box"></div>
+                <div class="fy-widget-card fy-swirl" id="fy-cards-swirl-box"></div>
+              </div>
+            </div>
 
             <!-- 5. Detalhamento Inline do Mês Selecionado -->
             <div id="inline-month-detail" class="inline-detail-card glass">
@@ -407,7 +407,7 @@
                 
                 <!-- Mapa de Despesas (% da Receita) -->
                 <div class="summary-box glass">
-                  <h4><i data-lucide="pie-chart" class="text-pastel-purple"></i> Mapa de Despesas (% da Receita)</h4>
+                  <h4><i data-lucide="pie-chart" style="color: var(--fy-mark);"></i> Mapa de Despesas (% da Receita)</h4>
                   <div class="category-breakdown-list" id="inline-category-breakdown">
                     <!-- Inserido dinamicamente -->
                   </div>
@@ -428,7 +428,7 @@
                           <th>Vigência</th>
                           <th>Tipo</th>
                           <th>Valor</th>
-                          <th style="text-align: right;">Ações</th>
+                          <th style="text-align: center;">Ações</th>
                         </tr>
                       </thead>
                       <tbody id="inline-fixed-tbody">
@@ -475,19 +475,19 @@
                 </div>
               </div>
               <div class="table-responsive">
-                <table>
+                <table class="fy-tx-table">
                   <thead>
                     <tr>
-                      <th style="width: 36px; text-align: center;"><input type="checkbox" id="tx-select-all" onclick="toggleSelectAllTransactions(this)" style="cursor: pointer; width: 15px; height: 15px;"></th>
+                      <th style="width: 34px; text-align: center;"><input type="checkbox" id="tx-select-all" onclick="toggleSelectAllTransactions(this)" style="cursor: pointer; width: 15px; height: 15px;"></th>
                       <th>Data</th>
                       <th>Lançamento</th>
                       <th>Categoria</th>
                       <th>Quem Lançou</th>
                       <th>Forma de Pagamento</th>
-                      <th>Parcelamento</th>
-                      <th>Valor</th>
+                      <th style="text-align: center;">Parcelamento</th>
+                      <th style="text-align: right;">Valor</th>
                       <th style="text-align: center;">Recibo</th>
-                      <th>Ações</th>
+                      <th style="text-align: center;">Ações</th>
                     </tr>
                   </thead>
                   <tbody id="transactions-tbody">
@@ -1254,11 +1254,20 @@
                 </form>
               </div>
               <div class="admin-table-side glass">
-                <h3>Contas Fixas Cadastradas</h3>
+                <div class="fy-table-toolbar">
+                  <h3 style="margin: 0;">Contas Fixas Cadastradas</h3>
+                  <div class="fy-bulk-actions">
+                    <span id="admin-fixed-selected-count" class="fy-selected-count hide">0 selecionada(s)</span>
+                    <button type="button" id="btn-bulk-delete-fixed-admin" class="btn-danger-compact hide" onclick="bulkDeleteFixedItems('admin')" title="Excluir todas as contas fixas selecionadas">
+                      <i data-lucide="trash-2" style="width: 13px; height: 13px;"></i> Excluir Selecionadas
+                    </button>
+                  </div>
+                </div>
                 <div class="table-responsive">
                   <table>
                     <thead>
                       <tr>
+                        <th style="width: 34px; text-align: center;"><input type="checkbox" id="admin-fixed-select-all" onclick="toggleSelectAllFixed('admin', this)" aria-label="Selecionar todas as contas fixas" style="cursor: pointer; width: 15px; height: 15px;"></th>
                         <th>Descrição</th>
                         <th>Valor</th>
                         <th>Dia</th>
@@ -1266,7 +1275,7 @@
                         <th>Categoria</th>
                         <th>Modalidade / Origem</th>
                         <th>Vigência</th>
-                        <th>Ações</th>
+                        <th style="text-align: center;">Ações</th>
                       </tr>
                     </thead>
                     <tbody id="admin-fixed-tbody">
@@ -1456,9 +1465,18 @@
                     <h3>Backups e Histórico de Restauração</h3>
                     <p style="color: var(--text-muted); font-size: 0.85rem; margin-top: 5px;">Os backups diários são gerados automaticamente. Você também pode forçar a geração de um backup agora.</p>
                   </div>
-                  <button id="create-backup-btn" class="btn btn-primary" style="width: auto; padding: 10px 20px;">
-                    <i data-lucide="database"></i> Gerar Backup Agora
-                  </button>
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                    <button type="button" class="btn btn-outline" onclick="exportBackupJson()" title="Baixar backup completo em arquivo JSON">
+                      <i data-lucide="download" style="width: 14px; height: 14px;"></i> Exportar JSON
+                    </button>
+                    <button type="button" class="btn btn-outline" onclick="document.getElementById('import-backup-json-input').click()" title="Restaurar dados a partir de um arquivo JSON">
+                      <i data-lucide="upload" style="width: 14px; height: 14px;"></i> Importar JSON
+                    </button>
+                    <input type="file" id="import-backup-json-input" accept=".json,application/json" class="hide" onchange="importBackupJson(this)">
+                    <button id="create-backup-btn" class="btn btn-primary" style="width: auto;">
+                      <i data-lucide="database" style="width: 14px; height: 14px;"></i> Gerar Backup Agora
+                    </button>
+                  </div>
                 </div>
                 
                 <div class="table-responsive">
@@ -1856,7 +1874,7 @@
 
   <!-- Botão e Modal de Diagnóstico do Desenvolvedor -->
   <button id="dev-diag-trigger" style="position: fixed; bottom: 15px; right: 15px; z-index: 999999; background: rgba(39, 39, 42, 0.85); color: #f4f4f5; border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-radius: 50px; padding: 8px 16px; font-size: 0.78rem; font-weight: 500; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,0.4); display: flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
-    🛠️ Diagnóstico (v10.0)
+    🛠️ Diagnóstico (v10.1)
   </button>
 
   <div id="dev-diag-modal" class="hide" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.8); z-index: 9999999; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(12px);">

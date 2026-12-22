@@ -180,7 +180,7 @@ function saveLocalSnapshot() {
       tags: state.tags || [],
       fixedItems: state.fixedItems || [],
       dismissedRecurrences: state.dismissedRecurrences || [],
-      transactions: (state.transactions || []).slice(0, 300),
+      transactions: (state.transactions || []).slice(0, 1000),
       paidCardBills: state.paidCardBills || [],
       users: state.users || []
     };
@@ -319,6 +319,16 @@ let lastServerDbVersion = 0;
 let silentSyncDebounceTimer = null;
 let isSubmittingTx = false;
 let isGeneratingRecurring = false;
+let activeMutationsCount = 0;
+let loadAllDataSeq = 0;
+
+function beginMutation() {
+  activeMutationsCount++;
+}
+
+function endMutation() {
+  activeMutationsCount = Math.max(0, activeMutationsCount - 1);
+}
 
 /**
  * Determina com 100% de precisão o tipo de uma transação ('expense', 'income' ou 'transfer'),
@@ -373,14 +383,14 @@ async function adjustAccountBalanceAtomic(accountId, deltaAmount) {
 }
 
 function scheduleSilentSync(delayMs = 300) {
-  if (isSubmittingTx) {
+  if (isSubmittingTx || activeMutationsCount > 0) {
     clearTimeout(silentSyncDebounceTimer);
     silentSyncDebounceTimer = setTimeout(() => scheduleSilentSync(delayMs), 350);
     return;
   }
   clearTimeout(silentSyncDebounceTimer);
   silentSyncDebounceTimer = setTimeout(async () => {
-    if (isSubmittingTx) return;
+    if (isSubmittingTx || activeMutationsCount > 0) return;
     try {
       await loadAllData();
       saveLocalSnapshot();
@@ -886,6 +896,12 @@ async function autoGenerateRecurringTransactions() {
     );
     if (isDismissed) continue;
 
+    // 1b. Respeitar vigência / prazo determinado da despesa fixa
+    if (typeof window.getFixedDurationInfo === 'function') {
+      const durInfo = window.getFixedDurationInfo(item, currentYear, currentMonth);
+      if (!durInfo.isActive) continue;
+    }
+
     // 2. Verificar se já existe uma transação no mês/ano correspondente com o ID da recorrência [R:ID]
     const recurrenceTag = `[R:${item.id}]`;
     const alreadyExists = (state.transactions || []).some(t => {
@@ -945,6 +961,7 @@ async function autoGenerateRecurringTransactions() {
 // ================= CARREGAMENTO E SINCRONIZAÇÃO DE DADOS =================
 async function loadAllData() {
   if (!state.supabase) return;
+  const mySeq = ++loadAllDataSeq;
 
   try {
     // 1. Construir query de transações com escopo server-side (Segurança de isolamento)
@@ -978,6 +995,9 @@ async function loadAllData() {
       state.supabase.from('app_backups').select('id, created_at').order('created_at', { ascending: false }),
       state.supabase.from('dismissed_recurrences').select('*')
     ]);
+
+    // Ignorar resposta mais antiga caso outra chamada loadAllData mais recente já tenha sido disparada
+    if (mySeq !== loadAllDataSeq) return;
 
     // Extração segura e tolerante a falhas dos dados (preserva estado anterior se houver falha de rede)
     if (accRes.status === 'fulfilled' && !accRes.value.error && Array.isArray(accRes.value.data)) {
@@ -1111,8 +1131,17 @@ function calculateForecast(accounts, cards, fixedItems, transactions) {
   }
 
   // 1. Processar Receitas Recorrentes e Despesas Fixas por mês
+  const dismissedListForForecast = Array.isArray(state.dismissedRecurrences) ? state.dismissedRecurrences : [];
   forecastMonths.forEach((m, monthIdx) => {
     fixedItems.forEach(item => {
+      // Respeitar exclusões pontuais do mês (impede ressurreição após F5)
+      const isDismissedInMonth = dismissedListForForecast.some(d =>
+        Number(d.fixed_item_id) === Number(item.id) &&
+        Number(d.year) === Number(m.year) &&
+        Number(d.month) === Number(m.month)
+      );
+      if (isDismissedInMonth) return;
+
       // Respeitar vigência / prazo determinado quando configurado
       if (typeof window.getFixedDurationInfo === 'function') {
         const durCheck = window.getFixedDurationInfo(item, m.year, m.month);
@@ -1619,47 +1648,47 @@ function renderTransactionsTable() {
       }
 
       if (!isEffective) {
-        valueHtml += `<br><span class="badge-pending" style="margin-top: 4px;">Pendente</span>`;
+        valueHtml += ` <span class="badge-pending fy-inline-pending" title="Pendente de efetivação">Pend.</span>`;
       }
 
       const receiptHtml = t.receipt_url 
-        ? `<button class="btn-receipt" onclick="viewReceipt(${t.id})" aria-label="Ver Comprovante" title="Ver Recibo" style="background: rgba(79, 70, 229, 0.1); border: 1px solid rgba(79, 70, 229, 0.3); border-radius: 4px; padding: 4px; cursor: pointer; color: var(--neon-purple); display: inline-flex; align-items: center; justify-content: center; margin-right: 5px;">
-             <i data-lucide="image" style="width: 14px; height: 14px;"></i>
+        ? `<button class="btn-receipt" onclick="viewReceipt(${t.id})" aria-label="Ver Comprovante" title="Ver Recibo" style="background: var(--fy-soft); border: 1px solid color-mix(in srgb, var(--fy-600) 35%, transparent); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; color: var(--fy-mark); display: inline-flex; align-items: center; justify-content: center;">
+             <i data-lucide="image" style="width: 13px; height: 13px;"></i>
            </button>` 
         : '<span style="color: var(--text-muted); font-size: 0.8rem;">-</span>';
 
       const reconcileHtml = (!isEffective && t.payment_method !== 'card')
-        ? `<button class="btn-reconcile" onclick="reconcileTransaction(${t.id})" aria-label="Efetivar Lançamento" title="Efetivar Lançamento (Abater saldo da conta agora)" style="margin-right: 5px;">
-             <i data-lucide="check" style="width: 12px; height: 12px;"></i> Efetivar
+        ? `<button type="button" class="btn-reconcile-icon" onclick="reconcileTransaction(${t.id})" aria-label="Efetivar lançamento" title="Efetivar lançamento (atualizar saldo da conta agora)">
+             <i data-lucide="check-circle-2" style="width: 15px; height: 15px;"></i>
            </button>`
         : '';
 
+      const cleanDescText = cleanDescription(t.description);
+
       return `
         <tr>
-          <td style="text-align: center;"><input type="checkbox" class="tx-select-row" value="${t.id}" aria-label="Selecionar lançamento" style="cursor: pointer; width: 16px; height: 16px;"></td>
+          <td style="text-align: center;"><input type="checkbox" class="tx-select-row" value="${t.id}" aria-label="Selecionar lançamento" style="cursor: pointer; width: 15px; height: 15px;"></td>
           <td>${formatDate(t.date)}</td>
-          <td style="font-weight: 500;">${escapeHtml(cleanDescription(t.description))}${tagHtml}</td>
+          <td style="font-weight: 500;"><span class="fy-cell-ellipsis" title="${escapeHtml(cleanDescText)}">${escapeHtml(cleanDescText)}</span>${tagHtml}</td>
           <td>
-            <span class="badge-category" style="background-color: ${cat ? cat.color + '22' : 'rgba(79, 70, 229, 0.15)'}; color: ${cat ? cat.color : 'var(--neon-purple)'}; border: 1px solid ${cat ? cat.color + '44' : 'rgba(79, 70, 229, 0.3)'}">
+            <span class="badge-category" style="background-color: ${cat ? cat.color + '22' : 'var(--fy-soft)'}; color: ${cat ? cat.color : 'var(--fy-text)'}; border: 1px solid ${cat ? cat.color + '44' : 'color-mix(in srgb, var(--fy-600) 30%, transparent)'}">
               ${t.payment_method === 'transfer' ? 'Transferência' : (cat ? escapeHtml(cat.name) : 'Geral')}
             </span>
           </td>
           <td>${escapeHtml(whoLaunched)}</td>
-          <td>${pmLabel}</td>
-          <td>${t.installments > 1 ? `${t.installments}x` : 'À vista'}</td>
-          <td>${valueHtml}</td>
+          <td><span class="fy-cell-ellipsis-sm">${pmLabel}</span></td>
+          <td style="text-align: center;">${t.installments > 1 ? `${t.installments}x` : 'À vista'}</td>
+          <td style="text-align: right; white-space: nowrap;">${valueHtml}</td>
           <td style="text-align: center;">${receiptHtml}</td>
-          <td>
-            <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; justify-content: center;">
-              ${reconcileHtml ? `<div style="margin-bottom: 2px;">${reconcileHtml}</div>` : ''}
-              <div style="display: flex; align-items: center; gap: 4px;">
-                <button class="btn-edit" onclick="editTransaction(${t.id})" aria-label="Editar lançamento" title="Alterar lançamento">
-                  <i data-lucide="edit-2" style="width: 16px; height: 16px;"></i>
-                </button>
-                <button class="btn-delete" onclick="deleteTransaction(${t.id})" aria-label="Excluir lançamento" title="Excluir lançamento">
-                  <i data-lucide="trash-2" style="width: 16px; height: 16px;"></i>
-                </button>
-              </div>
+          <td style="text-align: center; white-space: nowrap;">
+            <div class="fy-row-actions">
+              ${reconcileHtml}
+              <button type="button" class="btn-edit" onclick="editTransaction(${t.id})" aria-label="Editar lançamento" title="Alterar lançamento">
+                <i data-lucide="edit-2" style="width: 14px; height: 14px;"></i>
+              </button>
+              <button type="button" class="btn-delete" onclick="deleteTransaction(${t.id})" aria-label="Excluir lançamento" title="Excluir lançamento">
+                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+              </button>
             </div>
           </td>
         </tr>
@@ -1900,8 +1929,10 @@ function renderMonthlyDetail(monthData) {
   if (spentCategories.length === 0) {
     categoryBreakdownContainer.innerHTML = `<div style="text-align: center; color: var(--text-muted); font-size: 0.9rem; padding: 15px 0;">Nenhuma despesa categorizada neste mês.</div>`;
   } else {
-    categoryBreakdownContainer.innerHTML = spentCategories.map(c => {
+    categoryBreakdownContainer.innerHTML = spentCategories.map((c, idx) => {
       const barWidth = Math.min(100, Math.max(4, (c.spent / maxSpent) * 100));
+      const shadePct = Math.max(52, 96 - (idx * 8));
+      const barBg = `color-mix(in srgb, var(--fy-a) ${shadePct}%, var(--fy-400))`;
       const revenueBadgeText = totalRevenue > 0 
         ? `${c.pctOfRevenue.toFixed(1)}% da receita`
         : `${c.pctOfExpenses.toFixed(1)}% das despesas`;
@@ -1928,7 +1959,7 @@ function renderMonthlyDetail(monthData) {
         <div class="category-progress-item">
           <div class="category-progress-labels">
             <span style="font-weight: 500; display: flex; align-items: center; gap: 8px;">
-              <i data-lucide="${escapeHtml(c.icon || 'tag')}" style="width: 15px; height: 15px; color: ${escapeHtml(c.color || '#a855f7')}"></i>
+              <i data-lucide="${escapeHtml(c.icon || 'tag')}" class="fy-cat-theme-icon" style="width: 15px; height: 15px; color: var(--fy-mark);"></i>
               <span>${escapeHtml(c.name)}</span>
               <button type="button" class="category-expand-btn" onclick="window.toggleCategoryDrawer('${c.id}', this)" title="Ver despesas deste indicador">
                 <i data-lucide="chevron-down" style="width: 13px; height: 13px; transition: transform 0.2s ease;"></i>
@@ -1940,7 +1971,7 @@ function renderMonthlyDetail(monthData) {
             </div>
           </div>
           <div class="category-progress-bar-bg">
-            <div class="category-progress-bar-fill" style="width: ${barWidth}%; background-color: ${escapeHtml(c.color || 'var(--neon-purple)')};"></div>
+            <div class="category-progress-bar-fill fy-theme-bar" style="width: ${barWidth}%; background: ${barBg};"></div>
           </div>
           <div id="category-drawer-${c.id}" class="category-drawer hide">
             ${itemsRows || '<div style="padding: 6px; font-size: 0.8rem; color: var(--text-muted);">Sem itens listados.</div>'}
@@ -2166,19 +2197,17 @@ function renderMonthlyDetail(monthData) {
 
       const isEffective = txForRecurrence ? (txForRecurrence.is_effective !== false) : false;
 
-      let actionHtml = '';
+      let effIconHtml = '';
       if (isEffective) {
-        actionHtml = `<span style="color: var(--neon-green); font-size: 0.85rem; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i data-lucide="check-circle" style="width: 14px; height: 14px;"></i> Efetivado</span>`;
+        effIconHtml = `<span class="fy-eff-done-icon" title="Efetivado neste mês" aria-label="Efetivado"><i data-lucide="check-circle-2" style="width: 15px; height: 15px;"></i></span>`;
+      } else if (txForRecurrence) {
+        effIconHtml = `<button type="button" class="btn-reconcile-icon" onclick="reconcileTransaction(${txForRecurrence.id})" title="Efetivar lançamento e atualizar saldo da conta" aria-label="Efetivar lançamento">
+                         <i data-lucide="check-circle-2" style="width: 15px; height: 15px;"></i>
+                       </button>`;
       } else {
-        if (txForRecurrence) {
-          actionHtml = `<button class="btn-reconcile" onclick="reconcileTransaction(${txForRecurrence.id})" title="Efetivar e abater saldo da conta agora" style="padding: 4px 8px; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 4px;">
-                          <i data-lucide="check" style="width: 12px; height: 12px;"></i> Efetivar
-                        </button>`;
-        } else {
-          actionHtml = `<button class="btn-reconcile" onclick="reconcileRecurrence(${f.id}, ${monthData.year}, ${monthData.month})" title="Efetivar e abater saldo da conta agora" style="padding: 4px 8px; font-size: 0.75rem; display: inline-flex; align-items: center; gap: 4px;">
-                          <i data-lucide="check" style="width: 12px; height: 12px;"></i> Efetivar
-                        </button>`;
-        }
+        effIconHtml = `<button type="button" class="btn-reconcile-icon" onclick="reconcileRecurrence(${f.id}, ${monthData.year}, ${monthData.month})" title="Efetivar recorrência e atualizar saldo da conta" aria-label="Efetivar recorrência">
+                         <i data-lucide="check-circle-2" style="width: 15px; height: 15px;"></i>
+                       </button>`;
       }
 
       const fullFixed = (state.fixedItems || []).find(item => Number(item.id) === Number(f.id)) || f;
@@ -2191,7 +2220,7 @@ function renderMonthlyDetail(monthData) {
 
       return `
         <tr>
-          <td style="font-weight: 500;">${cleanDescription(f.description)}</td>
+          <td style="font-weight: 500;">${escapeHtml(cleanDescription(f.description))}</td>
           <td>Dia ${f.dayOfMonth}</td>
           <td>${sourceBadgeHtml}</td>
           <td>${durBadgeHtml}</td>
@@ -2202,11 +2231,21 @@ function renderMonthlyDetail(monthData) {
           </td>
           <td class="${f.type === 'income' ? 'green-neon' : 'red-neon'}" style="font-weight: 600; white-space: nowrap; font-size: 0.85rem;">
             ${f.type === 'income' ? '+' : '-'}${formatCurrency(f.amount)}
-            <button type="button" onclick="promptQuickEditFixed(${f.id}, ${f.amount}, '${escapeHtml(f.description)}')" title="Editar valor desta despesa fixa" style="background: transparent; border: none; cursor: pointer; color: var(--text-muted); padding: 0 4px; font-size: 0.8rem; display: inline-flex; align-items: center;">
-              <i data-lucide="edit-2" style="width: 12px; height: 12px;"></i>
+            <button type="button" onclick="promptQuickEditFixed(${f.id}, ${f.amount}, '${escapeHtml(f.description).replace(/'/g, '&#39;')}', ${monthData.year}, ${monthData.month})" title="Ajustar valor rápido desta conta fixa" style="background: transparent; border: none; cursor: pointer; color: var(--text-muted); padding: 0 4px; font-size: 0.8rem; display: inline-flex; align-items: center;">
+              <i data-lucide="sliders-horizontal" style="width: 12px; height: 12px;"></i>
             </button>
           </td>
-          <td style="text-align: right;">${actionHtml}</td>
+          <td style="text-align: center; white-space: nowrap;">
+            <div class="fy-row-actions">
+              ${effIconHtml}
+              <button type="button" class="btn-edit" onclick="editFixed(${f.id})" title="Editar conta fixa" aria-label="Editar conta fixa">
+                <i data-lucide="edit-2" style="width: 14px; height: 14px;"></i>
+              </button>
+              <button type="button" class="btn-delete" onclick="deleteFixed(${f.id})" title="Excluir conta fixa" aria-label="Excluir conta fixa">
+                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+              </button>
+            </div>
+          </td>
         </tr>
       `;
     }).join('');
@@ -2215,22 +2254,22 @@ function renderMonthlyDetail(monthData) {
   lucide.createIcons();
 }
 
-async function promptQuickEditFixed(id, currentAmount, desc) {
+async function promptQuickEditFixed(id, currentAmount, desc, refYear = null, refMonth = null) {
   const overlay = document.createElement('div');
   overlay.className = 'glass-modal-overlay';
-  overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(8px); z-index: 999999; display: flex; align-items: center; justify-content: center;';
+  overlay.style.cssText = 'position: fixed; inset: 0; background: rgba(0,0,0,0.65); backdrop-filter: blur(6px); z-index: 999999; display: flex; align-items: center; justify-content: center;';
   
   overlay.innerHTML = `
-    <div class="liquid-glass" style="width: 90%; max-width: 380px; padding: 24px; border-radius: 18px; color: var(--foreground); box-sizing: border-box; text-align: left;">
-      <h3 style="margin-top: 0; margin-bottom: 10px; font-size: 1.1rem; font-weight: 700; color: #FFF;">Editar Valor</h3>
-      <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 14px;">Alterar valor para: <strong style="color: #FFF;">${cleanDescription(desc)}</strong></p>
-      <div class="form-group" style="margin-bottom: 18px;">
-        <label style="display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--text-muted);">Novo Valor (R$):</label>
-        <input type="number" step="0.01" id="quick-edit-amount-input" value="${currentAmount}" style="width: 100%; padding: 10px; border-radius: 8px; background: rgba(0,0,0,0.4); border: 1px solid var(--border-color); color: #FFF; font-size: 1rem; box-sizing: border-box; outline: none;">
+    <div class="liquid-glass" style="width: 90%; max-width: 380px; padding: 20px; border-radius: 18px; color: var(--fy-fg); box-sizing: border-box; text-align: left; background: var(--fy-card); border: 1px solid var(--fy-border);">
+      <h3 style="margin-top: 0; margin-bottom: 8px; font-size: 1.05rem; font-weight: 700; color: var(--fy-fg);">Editar Valor</h3>
+      <p style="font-size: 0.84rem; color: var(--fy-fg-muted); margin-bottom: 12px;">Alterar valor para: <strong style="color: var(--fy-fg);">${escapeHtml(cleanDescription(desc))}</strong></p>
+      <div class="form-group" style="margin-bottom: 14px;">
+        <label style="display: block; font-size: 0.78rem; font-weight: 600; margin-bottom: 5px; color: var(--fy-fg-muted);">Novo Valor (R$):</label>
+        <input type="number" step="0.01" id="quick-edit-amount-input" value="${currentAmount}" style="width: 100%; padding: 9px 10px; border-radius: 10px; font-size: 0.98rem; box-sizing: border-box; outline: none;">
       </div>
       <div style="display: flex; gap: 10px; justify-content: flex-end;">
-        <button id="quick-edit-cancel-btn" class="btn btn-outline" style="padding: 8px 16px; font-size: 0.85rem; cursor: pointer;">Cancelar</button>
-        <button id="quick-edit-confirm-btn" class="btn btn-primary" style="padding: 8px 16px; font-size: 0.85rem; cursor: pointer;">Salvar</button>
+        <button id="quick-edit-cancel-btn" class="btn btn-outline" style="padding: 7px 14px; font-size: 0.82rem; cursor: pointer;">Cancelar</button>
+        <button id="quick-edit-confirm-btn" class="btn btn-primary" style="padding: 7px 14px; font-size: 0.82rem; cursor: pointer;">Salvar</button>
       </div>
     </div>
   `;
@@ -2251,27 +2290,35 @@ async function promptQuickEditFixed(id, currentAmount, desc) {
     document.body.removeChild(overlay);
     if (isNaN(val) || val <= 0) return;
     
+    beginMutation();
     try {
-      await state.supabase.from('fixed_items').update({ amount: val }).eq('id', id);
+      const { error: fixErr } = await state.supabase.from('fixed_items').update({ amount: val }).eq('id', id);
+      if (fixErr) throw fixErr;
+
       const recurrenceTag = `[R:${id}]`;
       const today = new Date();
-      const currentYear = today.getFullYear();
-      const currentMonth = today.getMonth();
+      const targetYear = refYear !== null ? Number(refYear) : today.getFullYear();
+      const targetMonth = refMonth !== null ? Number(refMonth) : today.getMonth();
 
       const pendingTx = (state.transactions || []).find(t => {
         if (!t.description || !t.description.includes(recurrenceTag)) return false;
         if (t.is_effective === true || t.isEffective === true) return false;
         const txDate = new Date(t.date + 'T12:00:00');
-        return txDate.getFullYear() === currentYear && txDate.getMonth() === currentMonth;
+        return txDate.getFullYear() === targetYear && txDate.getMonth() === targetMonth;
       });
 
       if (pendingTx) {
-        await state.supabase.from('transactions').update({ amount: val }).eq('id', pendingTx.id);
+        const { error: txErr } = await state.supabase.from('transactions').update({ amount: val }).eq('id', pendingTx.id);
+        if (txErr) throw txErr;
       }
 
       await loadAllData();
+      showBgJobToast('Valor atualizado e salvo!', 2500, true);
     } catch (err) {
       console.error('Erro ao atualizar valor fixo:', err);
+      alert('Erro ao salvar novo valor: ' + err.message);
+    } finally {
+      endMutation();
     }
   };
 }
@@ -2385,15 +2432,17 @@ function renderAdminTables() {
   // Itens Fixos
   try {
     const fixedTbody = document.getElementById('admin-fixed-tbody');
+    const masterCb = document.getElementById('admin-fixed-select-all');
+    if (masterCb) masterCb.checked = false;
     if (fixedTbody) {
       if (state.fixedItems.length === 0) {
-        fixedTbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 15px;">Nenhum item fixo cadastrado.</td></tr>`;
+        fixedTbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--text-muted); padding: 15px;">Nenhum item fixo cadastrado.</td></tr>`;
       } else {
         const nowRef = new Date();
         fixedTbody.innerHTML = state.fixedItems.map(f => {
           const catIdNum = f.category_id || f.categoryId;
           const cat = state.lookupMaps.categories.get(catIdNum);
-          const catBadge = cat ? `<span class="badge-category" style="background-color: ${cat.color}22; color: ${cat.color}; border: 1px solid ${cat.color}44;">${cat.name}</span>` : '<span style="color: var(--text-muted); font-size: 0.8rem;">-</span>';
+          const catBadge = cat ? `<span class="badge-category" style="background-color: ${cat.color}22; color: ${cat.color}; border: 1px solid ${cat.color}44;">${escapeHtml(cat.name)}</span>` : '<span style="color: var(--text-muted); font-size: 0.8rem;">-</span>';
           
           const sourceLabel = typeof window.getFixedSourceBadgeHtml === 'function'
             ? window.getFixedSourceBadgeHtml(f)
@@ -2404,7 +2453,10 @@ function renderAdminTables() {
 
           return `
             <tr>
-              <td style="font-weight: 500;">${f.description}</td>
+              <td style="text-align: center;">
+                <input type="checkbox" class="fixed-select-row" data-scope="admin" value="${f.id}" onchange="updateBulkFixedToolbar('admin')" aria-label="Selecionar ${escapeHtml(f.description)}" style="cursor: pointer; width: 15px; height: 15px;">
+              </td>
+              <td style="font-weight: 500;">${escapeHtml(f.description)}</td>
               <td class="tabular-nums">${formatCurrency(f.amount)}</td>
               <td>Dia ${f.day_of_month || f.dayOfMonth}</td>
               <td>
@@ -2415,15 +2467,18 @@ function renderAdminTables() {
               <td>${catBadge}</td>
               <td>${sourceLabel}</td>
               <td>${durLabel}</td>
-              <td style="white-space:nowrap;">
-                <button class="btn-edit" onclick="editFixed(${f.id})" aria-label="Editar item fixo ${f.description}" title="Editar"><i data-lucide="edit-3" style="width: 16px; height: 16px;"></i></button>
-                <button class="btn-delete" onclick="deleteFixed(${f.id})" aria-label="Excluir item fixo ${f.description}" title="Excluir"><i data-lucide="trash-2" style="width: 16px; height: 16px;"></i></button>
+              <td style="text-align: center; white-space: nowrap;">
+                <div class="fy-row-actions">
+                  <button type="button" class="btn-edit" onclick="editFixed(${f.id})" aria-label="Editar item fixo ${escapeHtml(f.description)}" title="Editar"><i data-lucide="edit-2" style="width: 14px; height: 14px;"></i></button>
+                  <button type="button" class="btn-delete" onclick="deleteFixed(${f.id})" aria-label="Excluir item fixo ${escapeHtml(f.description)}" title="Excluir"><i data-lucide="trash-2" style="width: 14px; height: 14px;"></i></button>
+                </div>
               </td>
             </tr>
           `;
         }).join('');
       }
     }
+    if (typeof window.updateBulkFixedToolbar === 'function') window.updateBulkFixedToolbar('admin');
   } catch (err) {
     console.error('Erro ao renderizar itens fixos na administração:', err);
   }
@@ -2552,6 +2607,7 @@ async function payCardBill(cardId, year, month, amount) {
     const monthName = months[month] || 'Mês';
     const label = `${monthName}/${String(year).slice(-2)}`;
     
+    beginMutation();
     try {
       // 1. Inserir registro de fatura paga
       const { error: errorPaid } = await state.supabase
@@ -2607,10 +2663,12 @@ async function payCardBill(cardId, year, month, amount) {
         if (errorReconcile) throw errorReconcile;
       }
       
-      alert(`Fatura do cartão ${card.name} paga com sucesso a partir da conta ${acc.name}!`);
-      loadAllData();
+      await loadAllData();
+      showBgJobToast(`Fatura do cartão ${card.name} paga e salva com sucesso!`, 3000, true);
     } catch (err) {
       alert('Erro ao pagar fatura: ' + err.message);
+    } finally {
+      endMutation();
     }
   });
 }
@@ -2683,6 +2741,7 @@ async function reconcileRecurrence(recurrenceId, year, month) {
   const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
   promptAccountSelection(`Efetivar Recorrência: ${cleanDescription(item.description)}`, item.account_id, async (selectedAccountId, finalAmount) => {
+    beginMutation();
     try {
       const amount = (finalAmount !== null && !isNaN(finalAmount)) ? finalAmount : parseFloat(item.amount);
 
@@ -2705,30 +2764,34 @@ async function reconcileRecurrence(recurrenceId, year, month) {
       const { error: insertError } = await state.supabase.from('transactions').insert([payload]);
       if (insertError) throw insertError;
 
-      // 2. Atualizar saldo da conta vinculada selecionada de forma atômica
+      // 2. Atualizar saldo da conta vinculada de forma atômica
       const isIncome = item.type === 'income';
       await adjustAccountBalanceAtomic(selectedAccountId, isIncome ? Math.abs(amount) : -Math.abs(amount));
 
       // 3. Se o valor foi alterado na efetivação, sincronizar o item fixo
       if (Math.abs(amount - parseFloat(item.amount)) > 0.001) {
-        await state.supabase.from('fixed_items').update({ amount }).eq('id', item.id);
+        const { error: fixErr } = await state.supabase.from('fixed_items').update({ amount }).eq('id', item.id);
+        if (fixErr) throw fixErr;
       }
 
-      alert('Lançamento recorrente efetivado e saldo atualizado!');
-      loadAllData();
+      await loadAllData();
+      showBgJobToast('Lançamento recorrente efetivado e salvo!', 2800, true);
     } catch (err) {
       alert('Erro ao efetivar lançamento: ' + err.message);
+    } finally {
+      endMutation();
     }
   }, parseFloat(item.amount));
 }
 
 async function reconcileTransaction(id) {
-  const tx = state.transactions.find(t => t.id == id);
+  const tx = state.transactions.find(t => Number(t.id) === Number(id));
   if (!tx) return;
   if (tx.is_effective !== false) return; // Já efetivada, evita efetivação em duplicidade
   
   if (tx.payment_method === 'transfer' || tx.type === 'transfer') {
     // Efetivação direta para transferências (não requer prompt de conta única)
+    beginMutation();
     try {
       const amount = Math.abs(parseFloat(tx.amount));
       const originIdNum = parseInt(tx.account_id || tx.accountId, 10);
@@ -2746,14 +2809,17 @@ async function reconcileTransaction(id) {
       await adjustAccountBalanceAtomic(originIdNum, -amount);
       await adjustAccountBalanceAtomic(destIdNum, amount);
       
-      alert('Transferência efetivada e saldos atualizados!');
-      loadAllData();
+      await loadAllData();
+      showBgJobToast('Transferência efetivada e salva!', 2800, true);
     } catch (err) {
       alert('Erro ao efetivar transferência: ' + err.message);
+    } finally {
+      endMutation();
     }
   } else {
     // Efetivação com escolha de conta e confirmação/edição do valor
     promptAccountSelection(`Efetivar Lançamento: ${cleanDescription(tx.description)}`, tx.account_id, async (selectedAccountId, finalAmount) => {
+      beginMutation();
       try {
         const amount = Math.abs((finalAmount !== null && !isNaN(finalAmount)) ? finalAmount : parseFloat(tx.amount));
 
@@ -2770,13 +2836,16 @@ async function reconcileTransaction(id) {
         const matchRecurrence = tx.description ? tx.description.match(/\[R:(\d+)\]/) : null;
         if (matchRecurrence && Math.abs(amount - parseFloat(tx.amount)) > 0.001) {
           const rId = parseInt(matchRecurrence[1], 10);
-          await state.supabase.from('fixed_items').update({ amount }).eq('id', rId);
+          const { error: fixErr } = await state.supabase.from('fixed_items').update({ amount }).eq('id', rId);
+          if (fixErr) throw fixErr;
         }
         
-        alert('Lançamento efetivado e saldo atualizado!');
-        loadAllData();
+        await loadAllData();
+        showBgJobToast('Lançamento efetivado e salvo!', 2800, true);
       } catch (err) {
         alert('Erro ao efetivar lançamento: ' + err.message);
+      } finally {
+        endMutation();
       }
     }, parseFloat(tx.amount));
   }
@@ -3006,14 +3075,18 @@ async function deleteTransaction(id) {
     if (!confirm('Deseja realmente remover esta transação? Isso reajustará os saldos se estiver efetivada.')) return;
   }
 
+  beginMutation();
   try {
     showBgJobToast('Excluindo lançamento...');
 
     // 1. Se o usuário optou por cancelar permanentemente a conta fixa
     if (deleteMode === 'permanent_fixed' && rMatch) {
       const fixedId = parseInt(rMatch[1], 10);
-      await state.supabase.from('fixed_items').delete().eq('id', fixedId);
+      const { error: fxErr } = await state.supabase.from('fixed_items').delete().eq('id', fixedId);
+      if (fxErr) throw fxErr;
+      await state.supabase.from('dismissed_recurrences').delete().eq('fixed_item_id', fixedId);
       state.fixedItems = (state.fixedItems || []).filter(f => Number(f.id) !== fixedId);
+      state.dismissedRecurrences = (state.dismissedRecurrences || []).filter(d => Number(d.fixed_item_id) !== fixedId);
     } 
     // 2. Se for exclusão apenas da ocorrência deste mês para despesa recorrente
     else if (deleteMode === 'single_recurring' && rMatch) {
@@ -3023,7 +3096,8 @@ async function deleteTransaction(id) {
       const month = isNaN(txDate.getMonth()) ? new Date().getMonth() : txDate.getMonth();
 
       const dismissal = { fixed_item_id: fixedId, year, month };
-      await state.supabase.from('dismissed_recurrences').insert([dismissal]);
+      const { error: disErr } = await state.supabase.from('dismissed_recurrences').insert([dismissal]);
+      if (disErr) throw disErr;
       if (!state.dismissedRecurrences) state.dismissedRecurrences = [];
       state.dismissedRecurrences.push(dismissal);
     }
@@ -3036,94 +3110,205 @@ async function deleteTransaction(id) {
     await revertTransactionBalance(txToDelete);
 
     // 5. Atualizar estado em memória e persistir imediatamente no snapshot local
-    state.transactions = (state.transactions || []).filter(t => t.id != id);
+    state.transactions = (state.transactions || []).filter(t => Number(t.id) !== Number(id));
     saveLocalSnapshot();
 
     await loadAllData();
     showBgJobToast('Lançamento excluído com sucesso!', 2500, true);
   } catch (err) {
     alert('Erro ao excluir transação: ' + err.message);
+  } finally {
+    endMutation();
   }
 }
 
 async function deleteAccount(id) {
   if (!confirm('Excluir esta conta bancária? Isso pode causar erros em cartões ou contas vinculadas.')) return;
+  beginMutation();
   try {
     const { error } = await state.supabase.from('accounts').delete().eq('id', id);
     if (error) throw error;
-    state.accounts = (state.accounts || []).filter(a => a.id != id);
+    state.accounts = (state.accounts || []).filter(a => Number(a.id) !== Number(id));
     saveLocalSnapshot();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Conta excluída!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 }
 
 async function deleteCard(id) {
   if (!confirm('Excluir este cartão de crédito?')) return;
+  beginMutation();
   try {
     const { error } = await state.supabase.from('cards').delete().eq('id', id);
     if (error) throw error;
-    state.cards = (state.cards || []).filter(c => c.id != id);
+    state.cards = (state.cards || []).filter(c => Number(c.id) !== Number(id));
     saveLocalSnapshot();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Cartão excluído!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 }
 
 async function deleteFixed(id) {
-  const item = (state.fixedItems || []).find(f => f.id == id);
+  const numId = Number(id);
+  const item = (state.fixedItems || []).find(f => Number(f.id) === numId);
   const desc = item ? item.description : 'este item';
-  if (!confirm(`Excluir permanentemente a conta fixa "${desc}"? Isso também removerá os lançamentos pendentes vinculados deste mês.`)) return;
+  if (!confirm(`Excluir permanentemente a conta fixa "${desc}"? Isso também removerá os lançamentos pendentes vinculados (incluindo projeções em cartões).`)) return;
+  beginMutation();
   try {
     showBgJobToast('Excluindo conta fixa...');
-    const { error } = await state.supabase.from('fixed_items').delete().eq('id', id);
+    const { error } = await state.supabase.from('fixed_items').delete().eq('id', numId);
     if (error) throw error;
 
-    // Remover também da tabela de transações qualquer lançamento pendente deste item no mês corrente
-    const rTag = `[R:${id}]`;
-    const pendingTxs = (state.transactions || []).filter(t => !t.is_effective && String(t.description || '').includes(rTag));
-    for (const ptx of pendingTxs) {
-      await state.supabase.from('transactions').delete().eq('id', ptx.id);
+    // Remover apenas lançamentos explicitamente pendentes (is_effective === false) vinculados a este item
+    const rTag = `[R:${numId}]`;
+    const pendingTxs = (state.transactions || []).filter(t => t.is_effective === false && String(t.description || '').includes(rTag));
+    if (pendingTxs.length > 0) {
+      const pendingIds = pendingTxs.map(t => t.id);
+      const { error: delTxErr } = await state.supabase.from('transactions').delete().in('id', pendingIds);
+      if (delTxErr) throw delTxErr;
     }
 
-    state.fixedItems = (state.fixedItems || []).filter(f => f.id != id);
-    state.transactions = (state.transactions || []).filter(t => !pendingTxs.some(p => p.id === t.id));
+    // Limpar registros órfãos em dismissed_recurrences
+    await state.supabase.from('dismissed_recurrences').delete().eq('fixed_item_id', numId);
+
+    state.fixedItems = (state.fixedItems || []).filter(f => Number(f.id) !== numId);
+    state.transactions = (state.transactions || []).filter(t => !pendingTxs.some(p => Number(p.id) === Number(t.id)));
+    state.dismissedRecurrences = (state.dismissedRecurrences || []).filter(d => Number(d.fixed_item_id) !== numId);
     saveLocalSnapshot();
 
     await loadAllData();
-    showBgJobToast('Conta fixa e lançamentos vinculados excluídos!', 2500, true);
+    showBgJobToast('Conta fixa removida e cartões/projeções atualizados!', 2800, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 }
 
+window.toggleSelectAllFixed = function(scope, masterCheckbox) {
+  const checkboxes = document.querySelectorAll(`.fixed-select-row[data-scope="${scope}"]`);
+  checkboxes.forEach(cb => { cb.checked = Boolean(masterCheckbox && masterCheckbox.checked); });
+  window.updateBulkFixedToolbar(scope);
+};
+
+window.updateBulkFixedToolbar = function(scope) {
+  const checked = document.querySelectorAll(`.fixed-select-row[data-scope="${scope}"]:checked`);
+  const all = document.querySelectorAll(`.fixed-select-row[data-scope="${scope}"]`);
+  const countEl = document.getElementById(`${scope}-fixed-selected-count`);
+  const btnEl = document.getElementById(`btn-bulk-delete-fixed-${scope}`);
+  const masterEl = document.getElementById(`${scope}-fixed-select-all`);
+  const n = checked.length;
+
+  if (masterEl) {
+    masterEl.checked = all.length > 0 && n === all.length;
+    masterEl.indeterminate = n > 0 && n < all.length;
+  }
+  if (countEl) {
+    countEl.textContent = `${n} selecionada${n === 1 ? '' : 's'}`;
+    countEl.classList.toggle('hide', n === 0);
+  }
+  if (btnEl) {
+    btnEl.classList.toggle('hide', n === 0);
+    btnEl.innerHTML = `<i data-lucide="trash-2" style="width: 13px; height: 13px;"></i> Excluir Selecionadas (${n})`;
+    if (window.lucide) safeCreateIcons();
+  }
+};
+
+window.bulkDeleteFixedItems = async function(scope = 'admin') {
+  const checked = Array.from(document.querySelectorAll(`.fixed-select-row[data-scope="${scope}"]:checked`));
+  const ids = checked.map(cb => parseInt(cb.value, 10)).filter(n => !isNaN(n) && n > 0);
+  if (ids.length === 0) return;
+
+  const names = ids.slice(0, 6).map(id => {
+    const it = (state.fixedItems || []).find(f => Number(f.id) === id);
+    return it ? `• ${it.description}` : `• #${id}`;
+  });
+  if (ids.length > 6) names.push(`• ... e mais ${ids.length - 6} item(ns)`);
+
+  const msg = `Excluir permanentemente ${ids.length} conta(s) fixa(s) selecionada(s)?\n\n${names.join('\n')}\n\nOs lançamentos pendentes e o fluxo de cartões de crédito/recorrências serão checados e atualizados automaticamente.`;
+  if (!confirm(msg)) return;
+
+  beginMutation();
+  try {
+    showBgJobToast(`Excluindo ${ids.length} conta(s) fixa(s) e atualizando cartões...`);
+
+    // 1. Remover contas fixas em lote
+    const { error: delFixedErr } = await state.supabase.from('fixed_items').delete().in('id', ids);
+    if (delFixedErr) throw delFixedErr;
+
+    // 2. Remover lançamentos pendentes vinculados [R:ID] (tanto de conta quanto de cartão)
+    const idSet = new Set(ids);
+    const pendingTxs = (state.transactions || []).filter(t => {
+      if (t.is_effective !== false) return false;
+      const m = String(t.description || '').match(/\[R:(\d+)\]/);
+      return m && idSet.has(parseInt(m[1], 10));
+    });
+    if (pendingTxs.length > 0) {
+      const pendingIds = pendingTxs.map(t => t.id);
+      const { error: delTxErr } = await state.supabase.from('transactions').delete().in('id', pendingIds);
+      if (delTxErr) throw delTxErr;
+    }
+
+    // 3. Limpar registros órfãos em dismissed_recurrences
+    await state.supabase.from('dismissed_recurrences').delete().in('fixed_item_id', ids);
+
+    // 4. Atualizar estado em memória e salvar snapshot antes do reload completo
+    state.fixedItems = (state.fixedItems || []).filter(f => !idSet.has(Number(f.id)));
+    state.transactions = (state.transactions || []).filter(t => !pendingTxs.some(p => Number(p.id) === Number(t.id)));
+    state.dismissedRecurrences = (state.dismissedRecurrences || []).filter(d => !idSet.has(Number(d.fixed_item_id)));
+    saveLocalSnapshot();
+
+    // 5. Recalcular todas as projeções, cartões, KPIs, Dashboard e tabelas
+    await loadAllData();
+    showBgJobToast(`${ids.length} fixa(s) e ${pendingTxs.length} pendência(s) removidas. Cartões e projeção 6M atualizados!`, 3500, true);
+  } catch (err) {
+    alert('Erro ao excluir contas fixas em lote: ' + err.message);
+  } finally {
+    endMutation();
+  }
+};
+
 async function deleteCategory(id) {
   if (!confirm('Excluir esta categoria?')) return;
+  beginMutation();
   try {
     const { error } = await state.supabase.from('categories').delete().eq('id', id);
     if (error) throw error;
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Categoria excluída!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 }
 
 async function deleteTag(id) {
   if (!confirm('Excluir esta tag?')) return;
+  beginMutation();
   try {
     const { error } = await state.supabase.from('tags').delete().eq('id', id);
     if (error) throw error;
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Tag excluída!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 }
 
 // ================= EDIÇÕES (PREENCHIMENTO DOS FORMULÁRIOS) =================
 function editAccount(id) {
-  const acc = state.accounts.find(a => a.id === id);
+  const acc = state.accounts.find(a => Number(a.id) === Number(id));
   if (!acc) return;
   
   document.getElementById('account-id').value = acc.id;
@@ -3144,7 +3329,7 @@ function clearAccountForm() {
 }
 
 function editCard(id) {
-  const c = state.cards.find(x => x.id === id);
+  const c = state.cards.find(x => Number(x.id) === Number(id));
   if (!c) return;
 
   const accIdNum = c.account_id || c.accountId;
@@ -3181,7 +3366,7 @@ function clearCardForm() {
 }
 
 function editFixed(id) {
-  const f = state.fixedItems.find(x => x.id === id);
+  const f = state.fixedItems.find(x => Number(x.id) === Number(id));
   if (!f) return;
 
   const accIdNum = f.account_id || f.accountId;
@@ -3242,7 +3427,7 @@ function clearFixedForm() {
 }
 
 function editCategory(id) {
-  const cat = state.categories.find(x => x.id === id);
+  const cat = state.categories.find(x => Number(x.id) === Number(id));
   if (!cat) return;
 
   document.getElementById('category-id').value = cat.id;
@@ -3284,7 +3469,7 @@ function clearCategoryForm() {
 }
 
 function editUser(id) {
-  const u = state.users.find(x => x.id === id);
+  const u = state.users.find(x => Number(x.id) === Number(id));
   if (!u) return;
 
   document.getElementById('user-id').value = u.id;
@@ -3312,7 +3497,7 @@ function clearUserForm() {
 }
 
 function editTag(id) {
-  const tag = state.tags.find(x => x.id === id);
+  const tag = state.tags.find(x => Number(x.id) === Number(id));
   if (!tag) return;
 
   document.getElementById('tag-id').value = tag.id;
@@ -3340,13 +3525,16 @@ async function deleteUser(id) {
     return;
   }
 
+  beginMutation();
   try {
     const { error } = await state.supabase.from('app_users').delete().eq('id', id);
     if (error) throw error;
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Usuário excluído!', 2500, true);
   } catch (err) {
-    state.users = state.users.filter(u => u.id !== id);
-    renderAdminTables();
+    alert('Erro ao excluir usuário: ' + err.message);
+  } finally {
+    endMutation();
   }
 }
 
@@ -4059,6 +4247,7 @@ document.getElementById('new-transaction-form').addEventListener('submit', async
 
   const submitBtn = document.getElementById('tx-submit-btn');
   isSubmittingTx = true;
+  beginMutation();
   if (submitBtn) submitBtn.disabled = true;
 
   try {
@@ -4150,81 +4339,38 @@ document.getElementById('new-transaction-form').addEventListener('submit', async
         await adjustAccountBalanceAtomic(destIdNum, amount);
       }
 
-      isSubmittingTx = false;
-      if (submitBtn) submitBtn.disabled = false;
       await loadAllData();
       clearTransactionForm();
       switchTabWithoutReload('dashboard');
-      showBgJobToast('Lançamento atualizado com sucesso!', 2500, true);
+      showBgJobToast('Lançamento atualizado e salvo!', 2500, true);
     } else {
-      // MODO NOVO LANÇAMENTO: Persistência atômica sem dupla dedução de saldo
-      const tempId = 'tmp_' + Date.now();
-      const optimisticTx = {
-        ...newTx,
-        id: tempId,
-        created_at: new Date().toISOString()
-      };
-      
-      // Inserção otimista da transação em memória
-      state.transactions.unshift(optimisticTx);
-
-      // Guardar saldos originais para exibição otimista (sem contaminar o cálculo do servidor!)
-      if (paymentMethod === 'account' && accountId && isEffective) {
-        const accIdNum = parseInt(accountId, 10);
-        const acc = state.accounts.find(a => parseInt(a.id, 10) === accIdNum);
-        if (acc) {
-          acc.balance = Number((parseFloat(acc.balance) + (finalType === 'income' ? amount : -amount)).toFixed(2));
-        }
-      } else if (paymentMethod === 'transfer' && accountId && destinationAccountId && isEffective) {
-        const originIdNum = parseInt(accountId, 10);
-        const destIdNum = parseInt(destinationAccountId, 10);
-        const originAcc = state.accounts.find(a => parseInt(a.id, 10) === originIdNum);
-        const destAcc = state.accounts.find(a => parseInt(a.id, 10) === destIdNum);
-        if (originAcc && destAcc && originIdNum !== destIdNum) {
-          originAcc.balance = Number((parseFloat(originAcc.balance) - amount).toFixed(2));
-          destAcc.balance = Number((parseFloat(destAcc.balance) + amount).toFixed(2));
-        }
-      }
-
-      // Renderizar UI instantaneamente e salvar snapshot
-      updateLookupMaps();
+      // MODO NOVO LANÇAMENTO: Persistência síncrona garantida (nunca perde dados em F5 / Ctrl+F5)
+      showBgJobToast('Salvando lançamento...');
       try {
-        const forecastResult = calculateForecast(state.accounts, state.cards, state.fixedItems, state.transactions);
-        state.forecast = forecastResult.forecast || [];
-        renderSidebar(forecastResult.currentBalance || 0);
-        renderDashboard();
-        renderReportsTable();
-        safeCreateIcons();
-      } catch (renderErr) {
-        console.warn('Erro ao atualizar tela com lançamento otimista:', renderErr);
-      }
-      saveLocalSnapshot();
+        const { error: insertError } = await state.supabase.from('transactions').insert([newTx]).select();
+        if (insertError) throw insertError;
 
-      // Limpar formulário e alternar para o Dashboard SEM disparar loadAllData concorrente
-      clearTransactionForm();
-      switchTabWithoutReload('dashboard');
-      showBgJobToast('Lançamento registrado com sucesso!', 2500, true);
-
-      // Persistência assíncrona atômica no servidor (lê saldo real do banco antes de aplicar o delta, evitando dupla dedução)
-      (async () => {
-        try {
-          const { error: insertError } = await state.supabase.from('transactions').insert([newTx]);
-          if (insertError) throw insertError;
-
-          if (paymentMethod === 'account' && accountId && isEffective) {
-            const accIdNum = parseInt(accountId, 10);
-            const delta = finalType === 'income' ? amount : -amount;
-            await adjustAccountBalanceAtomic(accIdNum, delta);
-          } else if (paymentMethod === 'transfer' && accountId && destinationAccountId && isEffective) {
-            const originIdNum = parseInt(accountId, 10);
-            const destIdNum = parseInt(destinationAccountId, 10);
-            if (originIdNum !== destIdNum) {
-              await adjustAccountBalanceAtomic(originIdNum, -amount);
-              await adjustAccountBalanceAtomic(destIdNum, amount);
-            }
+        if (paymentMethod === 'account' && accountId && isEffective) {
+          const accIdNum = parseInt(accountId, 10);
+          const delta = finalType === 'income' ? amount : -amount;
+          await adjustAccountBalanceAtomic(accIdNum, delta);
+        } else if (paymentMethod === 'transfer' && accountId && destinationAccountId && isEffective) {
+          const originIdNum = parseInt(accountId, 10);
+          const destIdNum = parseInt(destinationAccountId, 10);
+          if (originIdNum !== destIdNum) {
+            await adjustAccountBalanceAtomic(originIdNum, -amount);
+            await adjustAccountBalanceAtomic(destIdNum, amount);
           }
-        } catch (netErr) {
-          console.warn('[NETWORK] Falha ao enviar lançamento para o servidor, salvando na fila offline:', netErr);
+        }
+
+        await loadAllData();
+        clearTransactionForm();
+        switchTabWithoutReload('dashboard');
+        showBgJobToast('Lançamento salvo com sucesso!', 2500, true);
+      } catch (netErr) {
+        const isOfflineError = netErr && (netErr.name === 'TypeError' || /failed to fetch|network/i.test(String(netErr.message || '')));
+        if (isOfflineError) {
+          console.warn('[NETWORK] Sem conexão com o servidor, salvando na fila offline:', netErr);
           enqueueOfflineAction({
             type: 'create_transaction',
             newTx,
@@ -4241,18 +4387,20 @@ document.getElementById('new-transaction-form').addEventListener('submit', async
             isEffective,
             finalType
           });
-          showBgJobToast('Salvo no dispositivo. Sincronizará assim que houver sinal.', 3500);
-        } finally {
-          isSubmittingTx = false;
-          if (submitBtn) submitBtn.disabled = false;
-          scheduleSilentSync(120);
+          clearTransactionForm();
+          switchTabWithoutReload('dashboard');
+          showBgJobToast('Sem sinal: salvo no dispositivo para envio posterior.', 3500);
+        } else {
+          throw netErr;
         }
-      })();
+      }
     }
   } catch (err) {
-    isSubmittingTx = false;
-    if (submitBtn) submitBtn.disabled = false;
     alert('Erro ao salvar lançamento: ' + err.message);
+  } finally {
+    isSubmittingTx = false;
+    endMutation();
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -4263,6 +4411,7 @@ document.getElementById('account-form').addEventListener('submit', async (e) => 
   const name = document.getElementById('account-name').value;
   const balance = parseFloat(document.getElementById('account-balance').value);
 
+  beginMutation();
   try {
     if (id) {
       const { error } = await state.supabase.from('accounts').update({ name, balance }).eq('id', id);
@@ -4272,9 +4421,12 @@ document.getElementById('account-form').addEventListener('submit', async (e) => 
       if (error) throw error;
     }
     clearAccountForm();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Conta salva com sucesso!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 });
 document.getElementById('clear-account-form-btn').addEventListener('click', clearAccountForm);
@@ -4290,6 +4442,7 @@ document.getElementById('card-form').addEventListener('submit', async (e) => {
   const limitRaw = document.getElementById('card-limit') ? document.getElementById('card-limit').value : '';
   const creditLimit = limitRaw !== '' ? Math.max(0, parseFloat(limitRaw) || 0) : 0;
 
+  beginMutation();
   try {
     const payload = { name, closing_day: closingDay, due_day: dueDay, account_id: accountId, credit_limit: creditLimit };
     if (id) {
@@ -4300,9 +4453,12 @@ document.getElementById('card-form').addEventListener('submit', async (e) => {
       if (error) throw error;
     }
     clearCardForm();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Cartão salvo com sucesso!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 });
 document.getElementById('clear-card-form-btn').addEventListener('click', clearCardForm);
@@ -4326,6 +4482,7 @@ document.getElementById('fixed-form').addEventListener('submit', async (e) => {
     cardId = parseInt(paymentSource.replace('card-', ''));
   }
 
+  beginMutation();
   try {
     const tagIdVal = document.getElementById('fixed-tag').value;
     const tagId = tagIdVal ? parseInt(tagIdVal) : null;
@@ -4366,7 +4523,7 @@ document.getElementById('fixed-form').addEventListener('submit', async (e) => {
       });
 
       if (pendingTx) {
-        await state.supabase.from('transactions').update({
+        const { error: txUpErr } = await state.supabase.from('transactions').update({
           amount: amount,
           description: `${description} ${recurrenceTag}`,
           category_id: categoryId ? parseInt(categoryId) : null,
@@ -4375,15 +4532,19 @@ document.getElementById('fixed-form').addEventListener('submit', async (e) => {
           account_id: accountId,
           card_id: cardId
         }).eq('id', pendingTx.id);
+        if (txUpErr) throw txUpErr;
       }
     } else {
       const { error } = await state.supabase.from('fixed_items').insert([payload]);
       if (error) throw error;
     }
     clearFixedForm();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Conta fixa salva e projeções atualizadas!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 });
 document.getElementById('clear-fixed-form-btn').addEventListener('click', clearFixedForm);
@@ -4396,6 +4557,7 @@ document.getElementById('category-form').addEventListener('submit', async (e) =>
   const icon = document.getElementById('category-icon').value;
   const color = document.getElementById('category-color').value;
 
+  beginMutation();
   try {
     const payload = { name, icon, color };
     if (id) {
@@ -4406,9 +4568,12 @@ document.getElementById('category-form').addEventListener('submit', async (e) =>
       if (error) throw error;
     }
     clearCategoryForm();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Categoria salva com sucesso!', 2500, true);
   } catch (err) {
     alert(err.message);
+  } finally {
+    endMutation();
   }
 });
 document.getElementById('clear-category-form-btn').addEventListener('click', clearCategoryForm);
@@ -4419,6 +4584,7 @@ document.getElementById('tag-form').addEventListener('submit', async (e) => {
   const id = document.getElementById('tag-id').value;
   const name = document.getElementById('tag-name').value.trim();
 
+  beginMutation();
   try {
     const payload = { name };
     if (id) {
@@ -4429,13 +4595,16 @@ document.getElementById('tag-form').addEventListener('submit', async (e) => {
       if (error) throw error;
     }
     clearTagForm();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Tag salva com sucesso!', 2500, true);
   } catch (err) {
     if (err.code === 'PGRST205' || (err.message && err.message.includes('public.tags'))) {
       alert('A tabela "tags" não existe no seu banco de dados Supabase!\n\nPara resolver isso, acesse o painel do Supabase, abra o "SQL Editor" e execute a migração SQL informada no plano para criar a tabela "tags" e vincular as colunas "tag_id".');
     } else {
       alert('Erro ao salvar tag: ' + err.message);
     }
+  } finally {
+    endMutation();
   }
 });
 document.getElementById('clear-tag-form-btn').addEventListener('click', clearTagForm);
@@ -4450,6 +4619,7 @@ document.getElementById('user-form').addEventListener('submit', async (e) => {
   const isAdmin = document.getElementById('user-is-admin').checked;
   const onlySelfData = document.getElementById('user-only-self-data').checked;
 
+  beginMutation();
   try {
     const payload = { 
       name, 
@@ -4474,9 +4644,12 @@ document.getElementById('user-form').addEventListener('submit', async (e) => {
       if (error) throw error;
     }
     clearUserForm();
-    loadAllData();
+    await loadAllData();
+    showBgJobToast('Usuário salvo com sucesso!', 2500, true);
   } catch (err) {
     alert('Erro ao salvar usuário: ' + err.message);
+  } finally {
+    endMutation();
   }
 });
 document.getElementById('clear-user-form-btn').addEventListener('click', clearUserForm);
@@ -4910,7 +5083,24 @@ function updateDiagnostics(errMessage = null) {
   }
   
   if (dbUrlEl && state.supabase) {
-    dbUrlEl.textContent = localStorage.getItem('supabase_url') || 'Configurado via código';
+    dbUrlEl.textContent = 'Verificando motor de persistência...';
+    fetch(`/api/status?_t=${Date.now()}`, { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(st => {
+        if (!st) return;
+        if (st.engine === 'postgresql') {
+          dbStatusEl.textContent = 'Conectado (PostgreSQL)';
+          dbStatusEl.style.color = 'var(--fy-text)';
+          dbUrlEl.textContent = 'PostgreSQL persistente via DATABASE_URL';
+        } else {
+          dbStatusEl.textContent = 'Arquivo Local (Atenção!)';
+          dbStatusEl.style.color = 'var(--fy-amber)';
+          dbUrlEl.textContent = `${st.data_dir || '/app/data'} — Configure DATABASE_URL ou volume persistente /app/data no Coolify`;
+        }
+      })
+      .catch(() => {
+        dbUrlEl.textContent = 'Configurado via API local';
+      });
   }
   
   if (lastErrEl) {
@@ -4933,6 +5123,42 @@ function updateDiagnostics(errMessage = null) {
     if (el) el.textContent = count;
   }
 }
+
+window.exportBackupJson = function() {
+  window.location.href = `/api/backup/export?_t=${Date.now()}`;
+  showBgJobToast('Baixando backup completo em JSON...', 2800, true);
+};
+
+window.importBackupJson = async function(fileInput) {
+  const file = fileInput && fileInput.files && fileInput.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const txCount = Array.isArray(parsed.transactions) ? parsed.transactions.length : (parsed.tables?.transactions?.records?.length || 0);
+    const fxCount = Array.isArray(parsed.fixed_items) ? parsed.fixed_items.length : (parsed.tables?.fixed_items?.records?.length || 0);
+    if (!confirm(`Restaurar dados do arquivo "${file.name}"?\n\n• ${txCount} transações\n• ${fxCount} contas fixas\n\nOs dados financeiros atuais serão substituídos pelos do arquivo.`)) {
+      fileInput.value = '';
+      return;
+    }
+    beginMutation();
+    showBgJobToast('Importando backup JSON...');
+    const res = await fetch('/api/backup/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(parsed)
+    });
+    const out = await res.json();
+    if (!res.ok || !out.ok) throw new Error(out.error || 'Falha ao importar JSON');
+    await loadAllData();
+    showBgJobToast('Backup JSON importado e sincronizado com sucesso!', 3500, true);
+  } catch (err) {
+    alert('Erro ao importar backup JSON: ' + err.message);
+  } finally {
+    endMutation();
+    fileInput.value = '';
+  }
+};
 
 // Listener de clique para abrir o Modal de Diagnóstico do Desenvolvedor
 const devDiagTrigger = document.getElementById('dev-diag-trigger');

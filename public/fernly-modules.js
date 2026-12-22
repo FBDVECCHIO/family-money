@@ -821,7 +821,7 @@
     }
 
     const rowsHtml = list.length === 0
-      ? `<tr><td colspan="6" style="text-align:center; padding:20px; color:var(--fy-fg-muted);">Nenhuma despesa fixa encontrada com este filtro.</td></tr>`
+      ? `<tr><td colspan="7" style="text-align:center; padding:20px; color:var(--fy-fg-muted);">Nenhuma despesa fixa encontrada com este filtro.</td></tr>`
       : list.map(f => {
           const cat = (st.categories || []).find(c => Number(c.id) === Number(f.category_id || f.categoryId));
           const isCard = Boolean(f.card_id || f.cardId);
@@ -835,17 +835,20 @@
 
           let actionHtml = '';
           if (isCard) {
-            actionHtml = `<span class="fy-badge fy-badge-violet">Na fatura</span>`;
+            actionHtml = `<span class="fy-badge fy-badge-violet" title="Debitada na fatura do cartão">Fatura</span>`;
           } else if (isEff) {
-            actionHtml = `<span class="fy-badge fy-badge-ok">✓ Efetivado</span>`;
+            actionHtml = `<span class="fy-eff-done-icon" title="Efetivado neste mês" aria-label="Efetivado"><i data-lucide="check-circle-2" style="width:15px;height:15px;"></i></span>`;
           } else if (matchingTx) {
-            actionHtml = `<button type="button" class="btn-reconcile" onclick="reconcileTransaction(${matchingTx.id})">Efetivar</button>`;
+            actionHtml = `<button type="button" class="btn-reconcile-icon" onclick="reconcileTransaction(${matchingTx.id})" title="Efetivar lançamento e atualizar saldo" aria-label="Efetivar lançamento"><i data-lucide="check-circle-2" style="width:15px;height:15px;"></i></button>`;
           } else {
-            actionHtml = `<button type="button" class="btn-reconcile" onclick="reconcileRecurrence(${f.id}, ${refYear}, ${refMonth})">Efetivar</button>`;
+            actionHtml = `<button type="button" class="btn-reconcile-icon" onclick="reconcileRecurrence(${f.id}, ${refYear}, ${refMonth})" title="Efetivar recorrência e atualizar saldo" aria-label="Efetivar recorrência"><i data-lucide="check-circle-2" style="width:15px;height:15px;"></i></button>`;
           }
 
           return `
             <tr>
+              <td style="text-align:center;">
+                <input type="checkbox" class="fixed-select-row" data-scope="view" value="${f.id}" onchange="updateBulkFixedToolbar('view')" aria-label="Selecionar ${esc(f.description)}" style="cursor:pointer; width:15px; height:15px;">
+              </td>
               <td>
                 <div style="font-weight:700;">${esc(f.description)}</div>
                 <div style="font-size:0.74rem; color:var(--fy-faint);">${esc(cat ? cat.name : 'Sem categoria')}</div>
@@ -854,10 +857,12 @@
               <td>${window.getFixedSourceBadgeHtml(f)}</td>
               <td>${durInfo.badgeHtml}</td>
               <td style="text-align:right; font-weight:700;" class="tabular-nums">${fmtBRL(f.amount)}</td>
-              <td style="text-align:right; white-space:nowrap;">
-                ${actionHtml}
-                <button type="button" class="btn-edit" onclick="editFixed(${f.id})" title="Editar fixa" style="margin-left:4px;"><i data-lucide="edit-3" style="width:13px;height:13px;"></i></button>
-                <button type="button" class="btn-delete" onclick="deleteFixed(${f.id})" title="Excluir fixa"><i data-lucide="trash-2" style="width:13px;height:13px;"></i></button>
+              <td style="text-align:center; white-space:nowrap;">
+                <div class="fy-row-actions">
+                  ${actionHtml}
+                  <button type="button" class="btn-edit" onclick="editFixed(${f.id})" title="Editar fixa" aria-label="Editar fixa"><i data-lucide="edit-2" style="width:14px;height:14px;"></i></button>
+                  <button type="button" class="btn-delete" onclick="deleteFixed(${f.id})" title="Excluir fixa" aria-label="Excluir fixa"><i data-lucide="trash-2" style="width:14px;height:14px;"></i></button>
+                </div>
               </td>
             </tr>`;
         }).join('');
@@ -902,7 +907,13 @@
           <button type="button" class="fy-seg-btn ${fs.fixedFilter === 'card' ? 'active' : ''}" onclick="window.__fmFernlyState.fixedFilter='card'; window.renderFixedView();">💳 Somente Cartão</button>
           <button type="button" class="fy-seg-btn ${fs.fixedFilter === 'limited' ? 'active' : ''}" onclick="window.__fmFernlyState.fixedFilter='limited'; window.renderFixedView();">⏱️ Com Prazo Final</button>
         </div>
-        <span style="font-size:0.84rem; font-weight:700;" class="tabular-nums">Subtotal filtrado: ${fmtBRL(subtotal)}/mês</span>
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span id="view-fixed-selected-count" class="fy-selected-count hide">0 selecionada(s)</span>
+          <button type="button" id="btn-bulk-delete-fixed-view" class="btn-danger-compact hide" onclick="bulkDeleteFixedItems('view')" title="Excluir contas fixas selecionadas">
+            <i data-lucide="trash-2" style="width:13px;height:13px;"></i> Excluir Selecionadas
+          </button>
+          <span style="font-size:0.84rem; font-weight:700;" class="tabular-nums">Subtotal filtrado: ${fmtBRL(subtotal)}/mês</span>
+        </div>
       </div>
 
       <div class="recent-transactions-card glass">
@@ -910,12 +921,13 @@
           <table>
             <thead>
               <tr>
+                <th style="width:34px; text-align:center;"><input type="checkbox" id="view-fixed-select-all" onclick="toggleSelectAllFixed('view', this)" aria-label="Selecionar todas as despesas fixas" style="cursor:pointer; width:15px; height:15px;"></th>
                 <th>Descrição</th>
                 <th style="text-align:center;">Dia</th>
                 <th>Modalidade / Origem</th>
                 <th>Vigência / Recorrência</th>
                 <th style="text-align:right;">Valor</th>
-                <th style="text-align:right;">Status / Ações</th>
+                <th style="text-align:center;">Ações</th>
               </tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
@@ -952,7 +964,14 @@
       eventsByDay[d].push({ title, kind, amt });
     };
 
+    const dismissedCal = Array.isArray(st.dismissedRecurrences) ? st.dismissedRecurrences : [];
     (st.fixedItems || []).forEach(f => {
+      const isDismissed = dismissedCal.some(d =>
+        Number(d.fixed_item_id) === Number(f.id) &&
+        Number(d.year) === Number(m.year) &&
+        Number(d.month) === Number(m.month)
+      );
+      if (isDismissed) return;
       const dur = window.getFixedDurationInfo(f, m.year, m.month);
       if (!dur.isActive) return;
       if (f.type === 'income') pushEv(f.day_of_month || f.dayOfMonth, f.description, 'income', f.amount);
