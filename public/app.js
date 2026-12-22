@@ -47,6 +47,7 @@ let state = {
   fixedItems: [],
   transactions: [],
   paidCardBills: [],
+  categoryGoals: [],
   forecast: [],
   trendChart: null,
   activeTab: 'dashboard',
@@ -182,6 +183,7 @@ function saveLocalSnapshot() {
       dismissedRecurrences: state.dismissedRecurrences || [],
       transactions: (state.transactions || []).slice(0, 1000),
       paidCardBills: state.paidCardBills || [],
+      categoryGoals: state.categoryGoals || [],
       users: state.users || []
     };
     localStorage.setItem(FM_CACHE_KEY, JSON.stringify(snapshot));
@@ -206,6 +208,7 @@ function loadLocalSnapshot() {
     state.dismissedRecurrences = snapshot.dismissedRecurrences || [];
     state.transactions = snapshot.transactions || [];
     state.paidCardBills = snapshot.paidCardBills || [];
+    state.categoryGoals = snapshot.categoryGoals || [];
     if (Array.isArray(snapshot.users) && snapshot.users.length > 0) {
       state.users = snapshot.users;
     }
@@ -329,6 +332,8 @@ function beginMutation() {
 function endMutation() {
   activeMutationsCount = Math.max(0, activeMutationsCount - 1);
 }
+window.beginMutation = beginMutation;
+window.endMutation = endMutation;
 
 /**
  * Determina com 100% de precisão o tipo de uma transação ('expense', 'income' ou 'transfer'),
@@ -981,7 +986,8 @@ async function loadAllData() {
       paidRes,
       userRes,
       backupRes,
-      dismissedRes
+      dismissedRes,
+      goalsRes
     ] = await Promise.allSettled([
       state.supabase.from('accounts').select('*').order('name'),
       state.supabase.from('cards').select('*').order('name'),
@@ -993,7 +999,8 @@ async function loadAllData() {
       state.supabase.from('app_users').select('id, name, email, is_admin, only_self_data').order('name'),
       // Projeção seletiva: seleciona apenas metadados do backup (evita transferir megabytes de jsonb pela rede)
       state.supabase.from('app_backups').select('id, created_at').order('created_at', { ascending: false }),
-      state.supabase.from('dismissed_recurrences').select('*')
+      state.supabase.from('dismissed_recurrences').select('*'),
+      state.supabase.from('category_goals').select('*').order('id')
     ]);
 
     // Ignorar resposta mais antiga caso outra chamada loadAllData mais recente já tenha sido disparada
@@ -1025,6 +1032,11 @@ async function loadAllData() {
     }
     if (paidRes.status === 'fulfilled' && !paidRes.value.error && Array.isArray(paidRes.value.data)) {
       state.paidCardBills = paidRes.value.data;
+    }
+    if (goalsRes.status === 'fulfilled' && !goalsRes.value.error && Array.isArray(goalsRes.value.data)) {
+      state.categoryGoals = goalsRes.value.data;
+    } else if (!Array.isArray(state.categoryGoals)) {
+      state.categoryGoals = [];
     }
     
     if (userRes.status === 'fulfilled' && !userRes.value.error && Array.isArray(userRes.value.data) && userRes.value.data.length > 0) {
@@ -3924,6 +3936,8 @@ document.querySelectorAll('.nav-link').forEach(btn => {
       window.renderCardsView();
     } else if (tabName === 'fixed' && typeof window.renderFixedView === 'function') {
       window.renderFixedView();
+    } else if (tabName === 'goals' && typeof window.renderGoalsView === 'function') {
+      window.renderGoalsView();
     } else if (tabName === 'calendar' && typeof window.renderCalendarView === 'function') {
       window.renderCalendarView();
     } else if (tabName === 'ai-agent') {
@@ -4192,6 +4206,7 @@ function switchTabWithoutReload(tabName) {
   updateSidebarVisibility();
   if (tabName === 'cards' && typeof window.renderCardsView === 'function') window.renderCardsView();
   if (tabName === 'fixed' && typeof window.renderFixedView === 'function') window.renderFixedView();
+  if (tabName === 'goals' && typeof window.renderGoalsView === 'function') window.renderGoalsView();
   if (tabName === 'calendar' && typeof window.renderCalendarView === 'function') window.renderCalendarView();
   if (typeof window.syncMobileTabBar === 'function') window.syncMobileTabBar(tabName);
 }
@@ -4905,28 +4920,30 @@ function renderReportsTable() {
       }
 
       if (!isEffective) {
-        valueHtml += `<br><span class="badge-pending" style="margin-top: 4px;">Pendente</span>`;
+        valueHtml += ` <span class="badge-pending fy-inline-pending" title="Pendente de efetivação">Pend.</span>`;
       }
 
       const receiptHtml = t.receipt_url 
-        ? `<button class="btn-receipt" onclick="viewReceipt(${t.id})" aria-label="Ver Comprovante" title="Ver Recibo" style="background: rgba(79, 70, 229, 0.1); border: 1px solid rgba(79, 70, 229, 0.3); border-radius: 4px; padding: 4px; cursor: pointer; color: var(--neon-purple); display: inline-flex; align-items: center; justify-content: center;">
-             <i data-lucide="image" style="width: 14px; height: 14px;"></i>
+        ? `<button class="btn-receipt" onclick="viewReceipt(${t.id})" aria-label="Ver Comprovante" title="Ver Recibo" style="background: var(--fy-soft); border: 1px solid color-mix(in srgb, var(--fy-600) 35%, transparent); border-radius: 7px; width: 26px; height: 26px; cursor: pointer; color: var(--fy-mark); display: inline-flex; align-items: center; justify-content: center;">
+             <i data-lucide="image" style="width: 13px; height: 13px;"></i>
            </button>` 
         : '<span style="color: var(--text-muted); font-size: 0.8rem;">-</span>';
+
+      const cleanDescText = cleanDescription(t.description);
 
       return `
         <tr>
           <td>${formatDate(t.date)}</td>
-          <td style="font-weight: 500;">${escapeHtml(cleanDescription(t.description))}${tagHtml}</td>
+          <td style="font-weight: 500;"><span class="fy-cell-ellipsis" title="${escapeHtml(cleanDescText)}">${escapeHtml(cleanDescText)}</span>${tagHtml}</td>
           <td>
-            <span class="badge-category" style="background-color: ${cat ? cat.color + '22' : 'rgba(79, 70, 229, 0.15)'}; color: ${cat ? cat.color : 'var(--neon-purple)'}; border: 1px solid ${cat ? cat.color + '44' : 'rgba(79, 70, 229, 0.3)'}">
+            <span class="badge-category" style="background-color: ${cat ? cat.color + '22' : 'var(--fy-soft)'}; color: ${cat ? cat.color : 'var(--fy-text)'}; border: 1px solid ${cat ? cat.color + '44' : 'color-mix(in srgb, var(--fy-600) 30%, transparent)'}">
               ${t.payment_method === 'transfer' ? 'Transferência' : (cat ? escapeHtml(cat.name) : 'Geral')}
             </span>
           </td>
           <td>${escapeHtml(whoLaunched)}</td>
-          <td>${pmLabel}</td>
-          <td>${t.installments > 1 ? `${t.installments}x` : 'À vista'}</td>
-          <td>${valueHtml}</td>
+          <td><span class="fy-cell-ellipsis-sm">${pmLabel}</span></td>
+          <td style="text-align: center;">${t.installments > 1 ? `${t.installments}x` : 'À vista'}</td>
+          <td style="text-align: right; white-space: nowrap;">${valueHtml}</td>
           <td style="text-align: center;">${receiptHtml}</td>
         </tr>
       `;

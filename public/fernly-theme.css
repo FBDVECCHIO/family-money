@@ -2047,3 +2047,270 @@ html[data-theme="dark"] .form-group select option {
     white-space: nowrap !important;
   }
 }
+
+/* ================= 13. v10.3: COMPACTAÇÃO RELATÓRIOS & MÓDULO DE METAS ================= */
+#view-reports .view-header {
+  margin-bottom: 8px !important;
+}
+#view-reports .view-header h2 {
+  font-size: 1.32rem !important;
+}
+#view-reports .fy-reports-filters {
+  padding: 10px 14px !important;
+  margin-bottom: 10px !important;
+  gap: 8px 10px !important;
+  border-radius: 15px !important;
+}
+#view-reports .form-group {
+  margin: 0 !important;
+  gap: 3px !important;
+}
+#view-reports .form-group label {
+  font-size: 0.72rem !important;
+  margin-bottom: 1px !important;
+}
+#view-reports input:not([type="checkbox"]):not([type="radio"]),
+#view-reports select {
+  height: 33px !important;
+  min-height: 33px !important;
+  padding: 4px 10px !important;
+  font-size: 0.81rem !important;
+  border-radius: 9px !important;
+}
+#view-reports #clear-reports-filters-btn {
+  height: 33px !important;
+  padding: 0 12px !important;
+  font-size: 0.79rem !important;
+}
+#view-reports .fy-reports-summary {
+  margin-bottom: 10px !important;
+  gap: 10px !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+#view-reports .fy-reports-summary .summary-box {
+  padding: 9px 14px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  border-radius: 14px !important;
+}
+#view-reports .fy-reports-summary .summary-box h4 {
+  margin: 0 !important;
+  font-size: 0.8rem !important;
+  color: var(--fy-fg-muted) !important;
+  font-weight: 600 !important;
+}
+#view-reports .fy-reports-summary .summary-box span {
+  font-size: 1.15rem !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
+}
+#view-reports .fy-reports-table th,
+#view-reports .fy-reports-table td {
+  white-space: nowrap !important;
+  vertical-align: middle !important;
+  padding: 5px 8px !important;
+  font-size: 0.81rem !important;
+}
+#view-reports #reports-pagination-container {
+  padding: 8px 14px !important;
+}
+@media (max-width: 720px) {
+  #view-reports .fy-reports-summary {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* Módulo de Metas por Categoria */
+.fy-goal-form-card {
+  padding: 12px 14px !important;
+  border-radius: 16px !important;
+}
+.fy-goal-form-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr 0.65fr 1.3fr auto;
+  gap: 8px 10px;
+  align-items: end;
+}
+.fy-goal-form-grid .form-group {
+  margin: 0 !important;
+  gap: 3px !important;
+}
+.fy-goal-form-grid .form-group label {
+  font-size: 0.72rem !important;
+  margin-bottom: 1px !important;
+}
+.fy-goal-form-grid input,
+.fy-goal-form-grid select {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 4px 10px !important;
+  font-size: 0.82rem !important;
+  border-radius: 10px !important;
+}
+.fy-goal-form-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fy-goal-form-btns .btn {
+  height: 34px;
+  padding: 0 15px !important;
+  font-size: 0.8rem !important;
+  white-space: nowrap;
+}
+.fy-goals-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+  gap: 10px;
+}
+.fy-goal-card {
+  background: var(--fy-card);
+  border: 1.5px solid var(--fy-border);
+  border-radius: 16px;
+  padding: 12px 14px;
+  box-shadow: var(--fy-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fy-goal-card.status-warn {
+  border-color: color-mix(in srgb, var(--fy-amber) 45%, var(--fy-border));
+}
+.fy-goal-card.status-over {
+  border-color: color-mix(in srgb, var(--fy-rose) 52%, var(--fy-border));
+}
+.fy-goal-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fy-goal-icon-box {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--fy-soft);
+  color: var(--fy-mark);
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+}
+.fy-goal-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--fy-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-goal-note {
+  font-size: 0.72rem;
+  color: var(--fy-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-goal-values-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fy-goal-bar-wrap {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fy-fg-muted) 16%, transparent);
+  overflow: visible;
+}
+.fy-goal-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+.fy-goal-threshold-mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--fy-fg);
+  opacity: 0.55;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.fy-goal-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fy-goal-drawer {
+  border-top: 1px dashed var(--fy-border);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.fy-goal-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+}
+.fy-goal-drawer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.fy-goal-drawer-desc {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fy-fg-muted);
+}
+.fy-goal-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fy-goal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--fy-border);
+  background: var(--fy-muted);
+  color: var(--fy-fg);
+  font-size: 0.77rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.fy-goal-chip:hover {
+  background: var(--fy-soft);
+  border-color: var(--fy-600);
+}
+@media (max-width: 1100px) {
+  .fy-goal-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .fy-goal-form-btns {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 600px) {
+  .fy-goal-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .fy-goals-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -30,6 +30,10 @@
     billKind: 'all',     // 'all' | 'installment' | 'recurring' | 'single'
     calMonthIdx: 0,
     calDay: new Date().getDate(),
+    goalsMonthIdx: 0,
+    goalsFilter: 'all',  // 'all' | 'ok' | 'warn' | 'over'
+    editingGoalId: null,
+    expandedGoalCatIds: new Set(),
     globalSearch: ''
   };
 
@@ -372,6 +376,8 @@
     if (navCards) navCards.textContent = cards.length;
     const navFixed = document.getElementById('nav-fixed-count');
     if (navFixed) navFixed.textContent = fixedItems.filter(f => f.type === 'expense').length;
+    const navGoals = document.getElementById('nav-goals-count');
+    if (navGoals) navGoals.textContent = (st.categoryGoals || []).filter(g => g.active !== false).length;
 
     const totalBal = accounts.reduce((s, a) => s + (parseFloat(a.balance) || 0), 0);
     const goalBal = document.getElementById('sidebar-goal-balance');
@@ -1048,6 +1054,456 @@
     `;
   };
 
+  // ==================== 7B. NOVA ABA: METAS DE GASTOS POR CATEGORIA ====================
+  function computeCategorySpendingForMonth(monthData) {
+    const st = getAppState();
+    const sumsByCat = {};
+    const itemsByCat = {};
+
+    const addItem = (catId, description, amount, source) => {
+      const cId = Number(catId);
+      const amt = Math.abs(parseFloat(amount || 0));
+      if (!cId || !amt || isNaN(amt)) return;
+      sumsByCat[cId] = (sumsByCat[cId] || 0) + amt;
+      if (!itemsByCat[cId]) itemsByCat[cId] = [];
+      itemsByCat[cId].push({ description: cleanDesc(description || 'Despesa'), amount: amt, source });
+    };
+
+    if (!monthData) return { sumsByCat, itemsByCat };
+
+    // A) Despesas fixas em conta (já respeitam vigência e dismissed_recurrences)
+    (monthData.fixedExpenses || []).forEach(e => {
+      const dbFixed = (st.fixedItems || []).find(f => Number(f.id) === Number(e.id));
+      if (!dbFixed || (dbFixed.type && dbFixed.type !== 'expense')) return;
+      const catId = dbFixed.category_id || dbFixed.categoryId;
+      if (!catId) return;
+      const matchingTx = (st.transactions || []).find(t => {
+        if (!t.description || !String(t.description).includes(`[R:${e.id}]`)) return false;
+        const d = new Date(t.date + 'T12:00:00');
+        return d.getFullYear() === monthData.year && d.getMonth() === monthData.month;
+      });
+      const amt = matchingTx ? Math.abs(parseFloat(matchingTx.amount)) : Math.abs(parseFloat(e.amount));
+      const isPaid = matchingTx ? (matchingTx.is_effective !== false) : (e.isEffective === true);
+      addItem(catId, dbFixed.description || e.description, amt, isPaid ? 'Fixa Paga' : 'Fixa Prevista');
+    });
+
+    // B) Faturas de cartão do mês
+    (monthData.cardBills || []).forEach(b => {
+      const tx = b.txId ? (st.transactions || []).find(t => Number(t.id) === Number(b.txId)) : null;
+      if (tx && tx.type === 'income') return;
+      const catId = tx ? (tx.category_id || tx.categoryId) : null;
+      if (catId) {
+        addItem(catId, (tx && tx.description) || b.description, b.amount, 'Cartão');
+      }
+    });
+
+    // C) Despesas variáveis em conta (excluindo recorrências [R:ID], receitas e transferências)
+    (st.transactions || []).forEach(t => {
+      const catId = t.category_id || t.categoryId;
+      const isAccount = t.payment_method === 'account' || t.paymentMethod === 'account';
+      if (!isAccount || !catId) return;
+      if (t.description && String(t.description).includes('[R:')) return;
+      const cat = (st.categories || []).find(c => Number(c.id) === Number(catId));
+      const finalType = typeof window.resolveTransactionType === 'function' ? window.resolveTransactionType(t, cat) : (t.type || 'expense');
+      if (finalType !== 'expense') return;
+      const d = new Date(t.date + 'T12:00:00');
+      if (d.getFullYear() === monthData.year && d.getMonth() === monthData.month) {
+        addItem(catId, t.description, t.amount, 'Conta');
+      }
+    });
+
+    Object.values(itemsByCat).forEach(arr => arr.sort((a, b) => b.amount - a.amount));
+    return { sumsByCat, itemsByCat };
+  }
+
+  window.saveCategoryGoal = async function (event) {
+    if (event) event.preventDefault();
+    const st = getAppState();
+    if (!st.supabase) return;
+
+    const idEl = document.getElementById('goal-id');
+    const catEl = document.getElementById('goal-category');
+    const limitEl = document.getElementById('goal-limit');
+    const alertEl = document.getElementById('goal-alert');
+    const notesEl = document.getElementById('goal-notes');
+
+    const editId = idEl && idEl.value ? parseInt(idEl.value, 10) : null;
+    const categoryId = catEl && catEl.value ? parseInt(catEl.value, 10) : null;
+    const monthlyLimit = limitEl ? parseFloat(String(limitEl.value).replace(',', '.')) : NaN;
+    const alertThreshold = alertEl ? Math.min(100, Math.max(20, parseInt(alertEl.value || '80', 10) || 80)) : 80;
+    const notes = notesEl ? String(notesEl.value || '').trim() : '';
+
+    if (!categoryId) {
+      alert('Selecione uma categoria para definir a meta.');
+      return;
+    }
+    if (isNaN(monthlyLimit) || monthlyLimit <= 0) {
+      alert('Informe um teto mensal válido maior que zero.');
+      return;
+    }
+
+    const existingForCat = !editId
+      ? (st.categoryGoals || []).find(g => Number(g.category_id) === Number(categoryId))
+      : null;
+    const targetId = editId || (existingForCat ? Number(existingForCat.id) : null);
+
+    const payload = {
+      category_id: categoryId,
+      monthly_limit: Number(monthlyLimit.toFixed(2)),
+      alert_threshold: alertThreshold,
+      notes,
+      active: true
+    };
+
+    if (typeof window.beginMutation === 'function') window.beginMutation();
+    try {
+      if (targetId) {
+        const { error } = await st.supabase.from('category_goals').update(payload).eq('id', targetId);
+        if (error) throw error;
+      } else {
+        const { error } = await st.supabase.from('category_goals').insert([payload]).select();
+        if (error) throw error;
+      }
+      window.__fmFernlyState.editingGoalId = null;
+      if (typeof window.loadAllData === 'function') await window.loadAllData();
+      window.renderGoalsView();
+      if (typeof window.showToast === 'function') {
+        window.showToast(targetId ? 'Meta atualizada com sucesso!' : 'Nova meta criada com sucesso!', 2800, true);
+      }
+    } catch (err) {
+      alert('Erro ao salvar meta: ' + err.message);
+    } finally {
+      if (typeof window.endMutation === 'function') window.endMutation();
+    }
+  };
+
+  window.editCategoryGoal = function (goalId) {
+    window.__fmFernlyState.editingGoalId = Number(goalId);
+    window.renderGoalsView();
+    const card = document.querySelector('.fy-goal-form-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const limitInput = document.getElementById('goal-limit');
+    if (limitInput) { limitInput.focus(); limitInput.select(); }
+  };
+
+  window.cancelGoalEdit = function () {
+    window.__fmFernlyState.editingGoalId = null;
+    window.renderGoalsView();
+  };
+
+  window.quickPrefillGoalCategory = function (catId, suggestedAmount) {
+    window.__fmFernlyState.editingGoalId = null;
+    window.renderGoalsView();
+    const catEl = document.getElementById('goal-category');
+    const limitEl = document.getElementById('goal-limit');
+    if (catEl) catEl.value = String(catId);
+    if (limitEl) {
+      const rounded = Math.max(50, Math.ceil((Number(suggestedAmount) || 0) / 50) * 50);
+      limitEl.value = String(rounded);
+      limitEl.focus();
+      limitEl.select();
+    }
+    const card = document.querySelector('.fy-goal-form-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  window.deleteCategoryGoal = async function (goalId) {
+    const st = getAppState();
+    const g = (st.categoryGoals || []).find(x => Number(x.id) === Number(goalId));
+    const cat = g ? (st.categories || []).find(c => Number(c.id) === Number(g.category_id)) : null;
+    const label = cat ? cat.name : 'esta categoria';
+    if (!confirm(`Excluir a meta mensal da categoria "${label}"?`)) return;
+
+    if (typeof window.beginMutation === 'function') window.beginMutation();
+    try {
+      const { error } = await st.supabase.from('category_goals').delete().eq('id', Number(goalId));
+      if (error) throw error;
+      st.categoryGoals = (st.categoryGoals || []).filter(x => Number(x.id) !== Number(goalId));
+      if (Number(window.__fmFernlyState.editingGoalId) === Number(goalId)) {
+        window.__fmFernlyState.editingGoalId = null;
+      }
+      if (typeof window.loadAllData === 'function') await window.loadAllData();
+      window.renderGoalsView();
+      if (typeof window.showToast === 'function') window.showToast('Meta excluída com sucesso!', 2500, true);
+    } catch (err) {
+      alert('Erro ao excluir meta: ' + err.message);
+    } finally {
+      if (typeof window.endMutation === 'function') window.endMutation();
+    }
+  };
+
+  window.toggleGoalItemsDrawer = function (catId) {
+    const set = window.__fmFernlyState.expandedGoalCatIds;
+    const key = Number(catId);
+    if (set.has(key)) set.delete(key);
+    else set.add(key);
+    window.renderGoalsView();
+  };
+
+  window.renderGoalsView = function () {
+    const root = document.getElementById('fy-goals-view-root');
+    if (!root) return;
+    const st = getAppState();
+    const fs = window.__fmFernlyState;
+    const goals = (st.categoryGoals || []).filter(g => g.active !== false);
+    const categories = st.categories || [];
+    const forecast = st.forecast || [];
+
+    const navGoals = document.getElementById('nav-goals-count');
+    if (navGoals) navGoals.textContent = goals.length;
+
+    const mIdx = forecast.length > 0 ? Math.min(forecast.length - 1, Math.max(0, fs.goalsMonthIdx || 0)) : 0;
+    const curMonth = forecast[mIdx] || { year: new Date().getFullYear(), month: new Date().getMonth(), label: 'Mês Atual', fixedExpenses: [], cardBills: [] };
+    const { sumsByCat, itemsByCat } = computeCategorySpendingForMonth(curMonth);
+
+    const now = new Date();
+    const isCurrentMonth = curMonth.year === now.getFullYear() && curMonth.month === now.getMonth();
+    const daysInMonth = new Date(curMonth.year, curMonth.month + 1, 0).getDate();
+    const remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - now.getDate() + 1) : daysInMonth;
+
+    // Enriquecer cada meta com gastos e status
+    const enriched = goals.map(g => {
+      const cat = categories.find(c => Number(c.id) === Number(g.category_id));
+      const limit = Number(g.monthly_limit || 0);
+      const threshold = Math.min(100, Math.max(20, Number(g.alert_threshold || 80)));
+      const spent = Number(sumsByCat[Number(g.category_id)] || 0);
+      const pct = limit > 0 ? (spent / limit) * 100 : 0;
+      const diff = limit - spent;
+      let status = 'ok';
+      if (pct >= 100) status = 'over';
+      else if (pct >= threshold) status = 'warn';
+      const items = itemsByCat[Number(g.category_id)] || [];
+      return { goal: g, cat, limit, threshold, spent, pct, diff, status, items };
+    });
+
+    enriched.sort((a, b) => b.pct - a.pct);
+
+    const totalBudget = enriched.reduce((s, x) => s + x.limit, 0);
+    const totalSpent = enriched.reduce((s, x) => s + x.spent, 0);
+    const totalDiff = totalBudget - totalSpent;
+    const totalPct = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : 0;
+    const countOk = enriched.filter(x => x.status === 'ok').length;
+    const countWarn = enriched.filter(x => x.status === 'warn').length;
+    const countOver = enriched.filter(x => x.status === 'over').length;
+
+    let visible = enriched.slice();
+    if (fs.goalsFilter !== 'all') visible = visible.filter(x => x.status === fs.goalsFilter);
+    if (fs.globalSearch) {
+      visible = visible.filter(x =>
+        (x.cat ? x.cat.name : '').toLowerCase().includes(fs.globalSearch) ||
+        String(x.goal.notes || '').toLowerCase().includes(fs.globalSearch)
+      );
+    }
+
+    const editingGoal = fs.editingGoalId ? goals.find(g => Number(g.id) === Number(fs.editingGoalId)) : null;
+
+    const monthPillsHtml = forecast.map((m, i) => `
+      <button type="button" class="fy-seg-btn ${i === mIdx ? 'active' : ''}" onclick="window.__fmFernlyState.goalsMonthIdx=${i}; window.renderGoalsView();">${esc(m.label.toUpperCase())}</button>
+    `).join('');
+
+    const catOptionsHtml = categories.map(c => {
+      const sel = editingGoal && Number(editingGoal.category_id) === Number(c.id) ? 'selected' : '';
+      return `<option value="${c.id}" ${sel}>${esc(c.name)}</option>`;
+    }).join('');
+
+    const cardsHtml = visible.length === 0
+      ? `<div class="fy-widget-card" style="grid-column: 1 / -1; text-align:center; padding:26px; color:var(--fy-fg-muted);">
+           ${goals.length === 0
+             ? 'Nenhuma meta cadastrada ainda. Escolha uma categoria acima e defina seu teto mensal.'
+             : 'Nenhuma meta corresponde ao filtro selecionado.'}
+         </div>`
+      : visible.map(x => {
+          const catName = x.cat ? x.cat.name : 'Categoria removida';
+          const catIcon = (x.cat && x.cat.icon) || 'tag';
+          const barW = Math.min(100, Math.max(0, x.pct));
+          const barColor = x.status === 'over'
+            ? 'var(--fy-rose)'
+            : (x.status === 'warn' ? 'var(--fy-amber)' : 'var(--fy-700)');
+          const badgeHtml = x.status === 'over'
+            ? '<span class="fy-badge fy-badge-rose">Estourada</span>'
+            : (x.status === 'warn'
+              ? '<span class="fy-badge fy-badge-warn">Atenção</span>'
+              : '<span class="fy-badge fy-badge-ok">No alvo</span>');
+          const expanded = fs.expandedGoalCatIds.has(Number(x.goal.category_id));
+          const dailyHint = x.diff > 0
+            ? `${fmtBRL(x.diff / remainingDays)}/dia (${remainingDays}d)`
+            : `Excedeu em ${fmtBRL(Math.abs(x.diff))}`;
+
+          const drawerRows = expanded
+            ? (x.items.length === 0
+              ? '<div style="font-size:0.76rem; color:var(--fy-faint); padding:6px 0;">Nenhum gasto nesta categoria neste mês.</div>'
+              : x.items.map(it => `
+                  <div class="fy-goal-drawer-row">
+                    <span class="fy-goal-drawer-left">
+                      <span class="fy-badge fy-badge-neutral" style="font-size:0.64rem; padding:1px 5px;">${esc(it.source)}</span>
+                      <span class="fy-goal-drawer-desc" title="${esc(it.description)}">${esc(it.description)}</span>
+                    </span>
+                    <strong class="tabular-nums" style="color:var(--fy-rose); font-size:0.76rem;">-${fmtBRL(it.amount)}</strong>
+                  </div>`).join(''))
+            : '';
+
+          return `
+            <article class="fy-goal-card status-${x.status}">
+              <div class="fy-goal-card-head">
+                <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                  <span class="fy-goal-icon-box"><i data-lucide="${esc(catIcon)}" style="width:16px; height:16px;"></i></span>
+                  <div style="min-width:0;">
+                    <div class="fy-goal-title" title="${esc(catName)}">${esc(catName)}</div>
+                    ${x.goal.notes ? `<div class="fy-goal-note" title="${esc(x.goal.notes)}">${esc(x.goal.notes)}</div>` : ''}
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:5px; flex:0 0 auto;">
+                  ${badgeHtml}
+                </div>
+              </div>
+
+              <div class="fy-goal-values-row tabular-nums">
+                <div>
+                  <span style="font-size:1.05rem; font-weight:700; color:${x.status === 'over' ? 'var(--fy-rose)' : 'var(--fy-fg)'};">${fmtBRL(x.spent)}</span>
+                  <span style="font-size:0.78rem; color:var(--fy-faint);"> / ${fmtBRL(x.limit)}</span>
+                </div>
+                <strong style="font-size:0.84rem; color:${barColor};">${Math.round(x.pct)}%</strong>
+              </div>
+
+              <div class="fy-goal-bar-wrap" title="Alerta configurado em ${x.threshold}%">
+                <div class="fy-goal-bar-fill" style="width:${barW}%; background:${barColor};"></div>
+                <span class="fy-goal-threshold-mark" style="left:${x.threshold}%;" title="Limiar de alerta: ${x.threshold}%"></span>
+              </div>
+
+              <div class="fy-goal-card-foot">
+                <span class="tabular-nums" style="font-size:0.75rem; color:${x.diff >= 0 ? 'var(--fy-fg-muted)' : 'var(--fy-rose)'}; font-weight:${x.diff < 0 ? '700' : '500'};">
+                  ${x.diff >= 0 ? `Restam <strong>${fmtBRL(x.diff)}</strong> · ${dailyHint}` : `⚠ ${dailyHint}`}
+                </span>
+                <div class="fy-row-actions">
+                  <button type="button" class="btn-edit" onclick="toggleGoalItemsDrawer(${x.goal.category_id})" title="${expanded ? 'Recolher gastos' : 'Ver gastos desta categoria'}" aria-label="Ver gastos">
+                    <i data-lucide="${expanded ? 'chevron-up' : 'list'}" style="width:13px; height:13px;"></i>
+                  </button>
+                  <button type="button" class="btn-edit" onclick="editCategoryGoal(${x.goal.id})" title="Editar meta" aria-label="Editar meta">
+                    <i data-lucide="edit-2" style="width:13px; height:13px;"></i>
+                  </button>
+                  <button type="button" class="btn-delete" onclick="deleteCategoryGoal(${x.goal.id})" title="Excluir meta" aria-label="Excluir meta">
+                    <i data-lucide="trash-2" style="width:13px; height:13px;"></i>
+                  </button>
+                </div>
+              </div>
+
+              ${expanded ? `<div class="fy-goal-drawer">${drawerRows}</div>` : ''}
+            </article>`;
+        }).join('');
+
+    // Categorias com gasto no mês ainda sem meta
+    const goalCatIds = new Set(goals.map(g => Number(g.category_id)));
+    const suggestions = Object.entries(sumsByCat)
+      .filter(([catId, amt]) => !goalCatIds.has(Number(catId)) && Number(amt) > 0)
+      .map(([catId, amt]) => {
+        const cat = categories.find(c => Number(c.id) === Number(catId));
+        return cat ? { cat, amt: Number(amt) } : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.amt - a.amt)
+      .slice(0, 8);
+
+    const suggestionsHtml = suggestions.length > 0 ? `
+      <div class="fy-widget-card" style="margin-top:12px;">
+        <div class="fy-section-title-row" style="margin-bottom:6px;">
+          <h3 style="font-size:0.88rem !important;">Categorias com gasto em ${esc(curMonth.label)} sem meta definida</h3>
+          <span class="fy-section-hint">Clique para criar uma meta rapidamente</span>
+        </div>
+        <div class="fy-goal-suggestions">
+          ${suggestions.map(s => `
+            <button type="button" class="fy-goal-chip" onclick="quickPrefillGoalCategory(${s.cat.id}, ${s.amt})">
+              <i data-lucide="${esc(s.cat.icon || 'tag')}" style="width:13px; height:13px; color:var(--fy-mark);"></i>
+              <span>${esc(s.cat.name)}</span>
+              <strong class="tabular-nums">${fmtShort(s.amt)}</strong>
+              <span style="color:var(--fy-mark); font-weight:700;">+</span>
+            </button>`).join('')}
+        </div>
+      </div>` : '';
+
+    root.innerHTML = `
+      <div class="view-header" style="margin-bottom:8px !important;">
+        <div>
+          <h2 style="font-size:1.32rem !important;">Metas de Gastos por Categoria</h2>
+          <p class="subtitle">Defina tetos mensais para acompanhar o orçamento familiar sem surpresas</p>
+        </div>
+        <div class="fy-seg-group">${monthPillsHtml}</div>
+      </div>
+
+      <div class="fy-kpi-grid" style="margin-bottom:10px;">
+        <article class="fy-kpi-card fy-hero">
+          <div class="fy-kpi-label">Orçamento Total · ${esc(curMonth.label)}</div>
+          <div class="fy-kpi-value tabular-nums">${fmtBRL(totalBudget)}</div>
+          <div class="fy-kpi-sub">${goals.length} categoria(s) monitorada(s)</div>
+        </article>
+        <article class="fy-kpi-card">
+          <div class="fy-kpi-label">Gasto nas Metas</div>
+          <div class="fy-kpi-value tabular-nums" style="color:${totalPct >= 100 ? 'var(--fy-rose)' : 'var(--fy-fg)'};">${fmtBRL(totalSpent)}</div>
+          <div class="fy-kpi-sub">${totalPct}% do orçamento consumido</div>
+        </article>
+        <article class="fy-kpi-card">
+          <div class="fy-kpi-label">${totalDiff >= 0 ? 'Margem Disponível' : 'Excedente Total'}</div>
+          <div class="fy-kpi-value tabular-nums" style="color:${totalDiff >= 0 ? 'var(--fy-text)' : 'var(--fy-rose)'};">${totalDiff >= 0 ? '+' : ''}${fmtBRL(totalDiff)}</div>
+          <div class="fy-kpi-sub">${isCurrentMonth ? `${remainingDays} dia(s) restante(s) no mês` : 'Projeção da competência'}</div>
+        </article>
+        <article class="fy-kpi-card">
+          <div class="fy-kpi-label">Status das Metas</div>
+          <div class="fy-kpi-value tabular-nums" style="font-size:1.15rem; display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px;">
+            <span class="fy-badge fy-badge-ok">${countOk} alvo</span>
+            <span class="fy-badge fy-badge-warn">${countWarn} atenção</span>
+            <span class="fy-badge fy-badge-rose">${countOver} estour.</span>
+          </div>
+          <div class="fy-kpi-sub">Alerta padrão: 80% do teto</div>
+        </article>
+      </div>
+
+      <section class="fy-widget-card fy-goal-form-card" style="margin-bottom:10px;">
+        <div style="font-size:0.86rem; font-weight:700; margin-bottom:6px; color:var(--fy-fg);">
+          ${editingGoal ? 'Editar Meta Mensal' : 'Definir / Atualizar Meta por Categoria'}
+        </div>
+        <form id="category-goal-form" onsubmit="saveCategoryGoal(event)" class="fy-goal-form-grid">
+          <input type="hidden" id="goal-id" value="${editingGoal ? editingGoal.id : ''}">
+          <div class="form-group">
+            <label for="goal-category">Categoria</label>
+            <select id="goal-category" required>
+              <option value="" disabled ${editingGoal ? '' : 'selected'}>Escolha uma categoria</option>
+              ${catOptionsHtml}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="goal-limit">Teto Mensal (R$)</label>
+            <input type="number" step="0.01" min="1" id="goal-limit" placeholder="Ex: 1200" value="${editingGoal ? editingGoal.monthly_limit : ''}" required>
+          </div>
+          <div class="form-group">
+            <label for="goal-alert">Alerta (%)</label>
+            <input type="number" min="20" max="100" step="5" id="goal-alert" value="${editingGoal ? (editingGoal.alert_threshold || 80) : 80}" required>
+          </div>
+          <div class="form-group">
+            <label for="goal-notes">Observação (opcional)</label>
+            <input type="text" id="goal-notes" placeholder="Ex: Reduzir delivery" value="${editingGoal ? esc(editingGoal.notes || '') : ''}">
+          </div>
+          <div class="fy-goal-form-btns">
+            <button type="submit" class="btn btn-primary">${editingGoal ? 'Atualizar' : 'Salvar Meta'}</button>
+            ${editingGoal ? `<button type="button" class="btn btn-outline" onclick="cancelGoalEdit()">Cancelar</button>` : ''}
+          </div>
+        </form>
+      </section>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div class="fy-seg-group">
+          <button type="button" class="fy-seg-btn ${fs.goalsFilter === 'all' ? 'active' : ''}" onclick="window.__fmFernlyState.goalsFilter='all'; window.renderGoalsView();">Todas (${goals.length})</button>
+          <button type="button" class="fy-seg-btn ${fs.goalsFilter === 'ok' ? 'active' : ''}" onclick="window.__fmFernlyState.goalsFilter='ok'; window.renderGoalsView();">No Alvo (${countOk})</button>
+          <button type="button" class="fy-seg-btn ${fs.goalsFilter === 'warn' ? 'active' : ''}" onclick="window.__fmFernlyState.goalsFilter='warn'; window.renderGoalsView();">Em Atenção (${countWarn})</button>
+          <button type="button" class="fy-seg-btn ${fs.goalsFilter === 'over' ? 'active' : ''}" onclick="window.__fmFernlyState.goalsFilter='over'; window.renderGoalsView();">Estouradas (${countOver})</button>
+        </div>
+        <span style="font-size:0.8rem; color:var(--fy-faint);">Considera fixas, cartões e despesas variáveis em conta</span>
+      </div>
+
+      <div class="fy-goals-grid">${cardsHtml}</div>
+      ${suggestionsHtml}
+    `;
+    safeIcons();
+  };
+
   // ==================== 8. BUSCA GLOBAL & ORQUESTRAÇÃO ====================
   window.handleGlobalSearch = function (q) {
     window.__fmFernlyState.globalSearch = String(q || '').trim().toLowerCase();
@@ -1055,6 +1511,7 @@
     const tab = st.activeTab || 'dashboard';
     if (tab === 'fixed') window.renderFixedView();
     else if (tab === 'cards') window.renderCardsView();
+    else if (tab === 'goals') window.renderGoalsView();
     else if (tab === 'dashboard') {
       // Filtrar visualmente linhas da tabela de fixas e transações
       const query = window.__fmFernlyState.globalSearch;
@@ -1069,6 +1526,7 @@
     try { window.renderFernlyDashboardWidgets(); } catch (e) { console.warn('[FERNLY] Dashboard widgets:', e); }
     try { window.renderCardsView(); } catch (e) { console.warn('[FERNLY] Cards view:', e); }
     try { window.renderFixedView(); } catch (e) { console.warn('[FERNLY] Fixed view:', e); }
+    try { window.renderGoalsView(); } catch (e) { console.warn('[FERNLY] Goals view:', e); }
     try { window.renderCalendarView(); } catch (e) { console.warn('[FERNLY] Calendar view:', e); }
     const st = getAppState();
     if (st.activeTab) window.syncMobileTabBar(st.activeTab);

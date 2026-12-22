@@ -232,6 +232,11 @@
           <span class="fy-nav-label">Despesas Fixas</span>
           <span class="fy-nav-badge" id="nav-fixed-count">0</span>
         </button>
+        <button class="nav-link" data-tab="goals" id="goals-nav-btn" title="Metas de Gastos por Categoria">
+          <i data-lucide="target"></i>
+          <span class="fy-nav-label">Metas</span>
+          <span class="fy-nav-badge" id="nav-goals-count">0</span>
+        </button>
         <button class="nav-link" data-tab="calendar" id="calendar-nav-btn" title="Calendário Financeiro">
           <i data-lucide="calendar-days"></i>
           <span class="fy-nav-label">Calendário</span>
@@ -517,6 +522,11 @@
             <div id="fy-calendar-view-root"></div>
           </div>
 
+          <!-- NOVA TELA: METAS DE GASTOS POR CATEGORIA -->
+          <div id="view-goals" class="tab-view">
+            <div id="fy-goals-view-root"></div>
+          </div>
+
         <!-- TELA: RELATÓRIOS (NOVA) -->
         <div id="view-reports" class="tab-view">
           <div class="view-header">
@@ -532,7 +542,7 @@
           </div>
 
           <!-- Filtros de Relatório -->
-          <div class="glass" style="padding: 20px; margin-bottom: 25px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 15px;">
+          <div class="glass fy-reports-filters" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
             <div class="form-group">
               <label for="rep-start-date">Data Inicial</label>
               <input type="date" id="rep-start-date">
@@ -580,32 +590,32 @@
               </select>
             </div>
             <div class="form-group" style="justify-content: flex-end; margin-bottom: 0;">
-              <button id="clear-reports-filters-btn" class="btn btn-outline" style="width: 100%; padding: 10px;">
+              <button id="clear-reports-filters-btn" class="btn btn-outline" style="width: 100%;">
                 Limpar Filtros
               </button>
             </div>
           </div>
 
           <!-- Resumo de Filtro -->
-          <div class="inline-summary-row" style="margin-bottom: 25px;">
+          <div class="inline-summary-row fy-reports-summary">
             <div class="summary-box glass">
               <h4>Receitas (Filtro)</h4>
-              <span class="green-neon" id="rep-total-income" style="font-size: 1.5rem; font-weight: 700;">R$ 0,00</span>
+              <span class="green-neon" id="rep-total-income">R$ 0,00</span>
             </div>
             <div class="summary-box glass">
               <h4>Despesas (Filtro)</h4>
-              <span class="red-neon" id="rep-total-expense" style="font-size: 1.5rem; font-weight: 700;">R$ 0,00</span>
+              <span class="red-neon" id="rep-total-expense">R$ 0,00</span>
             </div>
             <div class="summary-box glass">
               <h4>Saldo Líquido</h4>
-              <span id="rep-net-balance" class="green-neon" style="font-size: 1.5rem; font-weight: 700;">R$ 0,00</span>
+              <span id="rep-net-balance" class="green-neon">R$ 0,00</span>
             </div>
           </div>
 
           <!-- Tabela de Resultados -->
           <div class="recent-transactions-card glass" style="margin-top: 0;">
             <div class="table-responsive">
-              <table>
+              <table class="fy-reports-table">
                 <thead>
                   <tr>
                     <th>Data</th>
@@ -613,9 +623,9 @@
                     <th>Categoria</th>
                     <th>Quem Lançou</th>
                     <th>Forma de Pagamento</th>
-                    <th>Parcelamento</th>
-                    <th>Valor</th>
-                    <th>Recibo</th>
+                    <th style="text-align: center;">Parcelamento</th>
+                    <th style="text-align: right;">Valor</th>
+                    <th style="text-align: center;">Recibo</th>
                   </tr>
                 </thead>
                 <tbody id="reports-transactions-tbody">
@@ -1812,6 +1822,9 @@
     <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('new-tx'); toggleMobileSheet(false);">
       <i data-lucide="plus-circle" style="width:17px;height:17px;"></i> Novo Lançamento
     </button>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('goals'); toggleMobileSheet(false);">
+      <i data-lucide="target" style="width:17px;height:17px;"></i> Metas por Categoria
+    </button>
     <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('calendar'); toggleMobileSheet(false);">
       <i data-lucide="calendar-days" style="width:17px;height:17px;"></i> Calendário Financeiro
     </button>
@@ -1874,7 +1887,7 @@
 
   <!-- Botão e Modal de Diagnóstico do Desenvolvedor -->
   <button id="dev-diag-trigger" style="position: fixed; bottom: 15px; right: 15px; z-index: 999999; background: rgba(39, 39, 42, 0.85); color: #f4f4f5; border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-radius: 50px; padding: 8px 16px; font-size: 0.78rem; font-weight: 500; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,0.4); display: flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
-    🛠️ Diagnóstico (v10.2)
+    🛠️ Diagnóstico (v10.3)
   </button>
 
   <div id="dev-diag-modal" class="hide" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.8); z-index: 9999999; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(12px);">
