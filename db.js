@@ -57,22 +57,24 @@ const MANAGED_TABLES = [
   'category_goals'
 ];
 
-function writeJsonAtomic(filePath, dataObj) {
+function writeJsonAtomic(filePath, dataObj, pretty = false) {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(dataObj, null, 2), 'utf-8');
+  fs.writeFileSync(tmpPath, pretty ? JSON.stringify(dataObj, null, 2) : JSON.stringify(dataObj), 'utf-8');
   fs.renameSync(tmpPath, filePath);
 }
 
 function sanitizeDbCopy(sourceObj) {
-  const copy = JSON.parse(JSON.stringify(sourceObj || {}));
-  if (Array.isArray(copy.morgan_settings)) {
-    copy.morgan_settings.forEach(s => {
-      s.gemini_api_key = '';
-      s.telegram_bot_token = '';
-      s.whatsapp_access_token = '';
-    });
+  const base = sourceObj && typeof sourceObj === 'object' ? sourceObj : {};
+  const copy = { ...base };
+  if (Array.isArray(base.morgan_settings)) {
+    copy.morgan_settings = base.morgan_settings.map(s => ({
+      ...s,
+      gemini_api_key: '',
+      telegram_bot_token: '',
+      whatsapp_access_token: ''
+    }));
   }
   return copy;
 }
@@ -164,27 +166,23 @@ function saveLocalDatabase() {
     const dir = path.dirname(LOCAL_DB_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
-    // Preservar cópia de segurança anterior antes de substituir atomicamente
+    // Cópia instantânea de segurança (zero JSON.parse/stringify) antes de substituir atomicamente
     if (fs.existsSync(LOCAL_DB_FILE)) {
       try {
-        const prevRaw = fs.readFileSync(LOCAL_DB_FILE, 'utf-8');
-        const prevParsed = JSON.parse(prevRaw);
-        if (prevParsed && typeof prevParsed === 'object') {
-          writeJsonAtomic(LOCAL_DB_BAK, prevParsed);
-        }
+        fs.copyFileSync(LOCAL_DB_FILE, LOCAL_DB_BAK);
       } catch (bakErr) {
         console.warn('[DB] Aviso ao atualizar local_db.bak.json:', bakErr.message);
       }
     }
 
-    writeJsonAtomic(LOCAL_DB_FILE, localDb);
+    writeJsonAtomic(LOCAL_DB_FILE, localDb, false);
 
-    // Sincronizar seed_backup.json apenas quando operando no diretório padrão (evita poluir o repositório em testes isolados)
+    // Sincronizar seed_backup.json apenas quando explicitamente habilitado (evita I/O redundante em produção)
     const isUsingDefaultDir = path.resolve(DATA_DIR) === path.resolve(DEFAULT_DATA_DIR);
-    if (isUsingDefaultDir && process.env.DISABLE_SEED_SYNC !== '1') {
+    if (isUsingDefaultDir && process.env.SYNC_SEED_ON_WRITE === '1') {
       try {
         const sanitizedCopy = sanitizeDbCopy(localDb);
-        writeJsonAtomic(SEED_FILE, sanitizedCopy);
+        writeJsonAtomic(SEED_FILE, sanitizedCopy, false);
       } catch (sErr) {
         console.warn('[DB] Aviso: Não foi possível sincronizar seed_backup.json:', sErr.message);
       }

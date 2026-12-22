@@ -70,7 +70,9 @@
   }
 
   function getAppState() {
-    return (typeof state !== 'undefined' && state) ? state : { accounts: [], cards: [], categories: [], fixedItems: [], transactions: [], paidCardBills: [], forecast: [] };
+    if (typeof state !== 'undefined' && state) return state;
+    if (typeof window !== 'undefined' && window.state) return window.state;
+    return { accounts: [], cards: [], categories: [], fixedItems: [], transactions: [], paidCardBills: [], categoryGoals: [], forecast: [] };
   }
 
   function computeCardFloatDays(card) {
@@ -1116,16 +1118,22 @@
     return { sumsByCat, itemsByCat };
   }
 
+  let isSavingGoal = false;
   window.saveCategoryGoal = async function (event) {
-    if (event) event.preventDefault();
+    if (event && typeof event.preventDefault === 'function') event.preventDefault();
+    if (isSavingGoal) return false;
     const st = getAppState();
-    if (!st.supabase) return;
+    if (!st.supabase) {
+      alert('Conexão com o banco não inicializada. Recarregue a página e tente novamente.');
+      return false;
+    }
 
     const idEl = document.getElementById('goal-id');
     const catEl = document.getElementById('goal-category');
     const limitEl = document.getElementById('goal-limit');
     const alertEl = document.getElementById('goal-alert');
     const notesEl = document.getElementById('goal-notes');
+    const submitBtn = document.getElementById('goal-submit-btn');
 
     const editId = idEl && idEl.value ? parseInt(idEl.value, 10) : null;
     const categoryId = catEl && catEl.value ? parseInt(catEl.value, 10) : null;
@@ -1135,11 +1143,11 @@
 
     if (!categoryId) {
       alert('Selecione uma categoria para definir a meta.');
-      return;
+      return false;
     }
     if (isNaN(monthlyLimit) || monthlyLimit <= 0) {
       alert('Informe um teto mensal válido maior que zero.');
-      return;
+      return false;
     }
 
     const existingForCat = !editId
@@ -1155,15 +1163,34 @@
       active: true
     };
 
+    isSavingGoal = true;
+    const prevLabel = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Salvando...';
+    }
+
     if (typeof window.beginMutation === 'function') window.beginMutation();
     try {
+      let savedRow = null;
       if (targetId) {
-        const { error } = await st.supabase.from('category_goals').update(payload).eq('id', targetId);
+        const { data, error } = await st.supabase.from('category_goals').update(payload).eq('id', targetId);
         if (error) throw error;
+        savedRow = Array.isArray(data) && data[0] ? data[0] : { id: targetId, ...payload };
       } else {
-        const { error } = await st.supabase.from('category_goals').insert([payload]).select();
+        const { data, error } = await st.supabase.from('category_goals').insert([payload]).select();
         if (error) throw error;
+        savedRow = Array.isArray(data) && data[0] ? data[0] : null;
       }
+
+      if (!Array.isArray(st.categoryGoals)) st.categoryGoals = [];
+      if (savedRow) {
+        const idx = st.categoryGoals.findIndex(g => Number(g.id) === Number(savedRow.id));
+        if (idx >= 0) st.categoryGoals[idx] = savedRow;
+        else st.categoryGoals.push(savedRow);
+      }
+      if (typeof window.saveLocalSnapshot === 'function') window.saveLocalSnapshot();
+
       window.__fmFernlyState.editingGoalId = null;
       if (typeof window.loadAllData === 'function') await window.loadAllData();
       window.renderGoalsView();
@@ -1171,10 +1198,16 @@
         window.showToast(targetId ? 'Meta atualizada com sucesso!' : 'Nova meta criada com sucesso!', 2800, true);
       }
     } catch (err) {
-      alert('Erro ao salvar meta: ' + err.message);
+      alert('Erro ao salvar meta: ' + (err && err.message ? err.message : String(err)));
     } finally {
+      isSavingGoal = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevLabel || 'Salvar Meta';
+      }
       if (typeof window.endMutation === 'function') window.endMutation();
     }
+    return false;
   };
 
   window.editCategoryGoal = function (goalId) {
@@ -1460,7 +1493,7 @@
         <div style="font-size:0.86rem; font-weight:700; margin-bottom:6px; color:var(--fy-fg);">
           ${editingGoal ? 'Editar Meta Mensal' : 'Definir / Atualizar Meta por Categoria'}
         </div>
-        <form id="category-goal-form" onsubmit="saveCategoryGoal(event)" class="fy-goal-form-grid">
+        <form id="category-goal-form" onsubmit="event.preventDefault(); window.saveCategoryGoal(event); return false;" class="fy-goal-form-grid">
           <input type="hidden" id="goal-id" value="${editingGoal ? editingGoal.id : ''}">
           <div class="form-group">
             <label for="goal-category">Categoria</label>
@@ -1482,7 +1515,7 @@
             <input type="text" id="goal-notes" placeholder="Ex: Reduzir delivery" value="${editingGoal ? esc(editingGoal.notes || '') : ''}">
           </div>
           <div class="fy-goal-form-btns">
-            <button type="submit" class="btn btn-primary">${editingGoal ? 'Atualizar' : 'Salvar Meta'}</button>
+            <button type="submit" id="goal-submit-btn" class="btn btn-primary">${editingGoal ? 'Atualizar' : 'Salvar Meta'}</button>
             ${editingGoal ? `<button type="button" class="btn btn-outline" onclick="cancelGoalEdit()">Cancelar</button>` : ''}
           </div>
         </form>

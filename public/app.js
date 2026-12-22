@@ -667,16 +667,37 @@ function createLocalDbClient() {
             url += '?' + params.join('&');
           }
 
-          fetch(url, {
+          const headers = { 'Content-Type': 'application/json' };
+          if (method === 'GET') {
+            headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+            headers['Pragma'] = 'no-cache';
+          }
+
+          const fetchOptions = {
             method,
-            headers: { 
-              'Content-Type': 'application/json',
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-              'Pragma': 'no-cache'
-            },
+            headers,
+            credentials: 'same-origin',
             cache: 'no-store',
             body
-          })
+          };
+
+          const executeFetchWithRetry = async (attempt = 0) => {
+            try {
+              return await fetch(url, fetchOptions);
+            } catch (netErr) {
+              const msg = String(netErr && netErr.message ? netErr.message : '');
+              const isTransient = netErr && (netErr.name === 'TypeError' || /failed to fetch|load failed|networkerror|aborted/i.test(msg));
+              if (isTransient && attempt < 2) {
+                const backoff = attempt === 0 ? 250 : 600;
+                console.warn(`[DB-CLIENT] Falha transitória em ${method} ${url} (tentativa ${attempt + 1}/3). Reenviando em ${backoff}ms...`, msg);
+                await new Promise(r => setTimeout(r, backoff));
+                return executeFetchWithRetry(attempt + 1);
+              }
+              throw netErr;
+            }
+          };
+
+          executeFetchWithRetry()
             .then(async res => {
               if (!res.ok) {
                 const text = await res.text();
