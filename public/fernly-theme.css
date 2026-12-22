@@ -1878,3 +1878,172 @@ main.app-content {
 #view-admin #admin-diagnostics table {
   margin-top: 6px !important;
 }
+
+/* ================= 12. v10.2: COMPACTAÇÃO VERTICAL & TEMA EM NOVO LANÇAMENTO (SEM ROXO) ================= */
+html[data-theme="dark"] .form-group input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html[data-theme="dark"] .form-group select,
+html[data-theme="dark"] .form-group textarea {
+  background: var(--fy-muted) !important;
+  color: var(--fy-fg) !important;
+  border: 1.5px solid var(--fy-border) !important;
+}
+html[data-theme="dark"] .form-group input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
+html[data-theme="dark"] .form-group select:focus,
+html[data-theme="dark"] .form-group textarea:focus {
+  border-color: var(--fy-600) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fy-600) 22%, transparent) !important;
+  background: var(--fy-card) !important;
+}
+html[data-theme="dark"] .form-group select option {
+  background-color: var(--fy-card) !important;
+  color: var(--fy-fg) !important;
+}
+
+/* Compactação vertical no mesmo padrão de Contas Fixas / Administração */
+#view-new-tx .view-header {
+  margin-bottom: 8px !important;
+}
+#view-new-tx .view-header h2 {
+  font-size: 1.32rem !important;
+}
+#view-new-tx .new-tx-form-wrapper {
+  padding: 14px 16px !important;
+  border-radius: 16px !important;
+}
+#view-new-tx .form-row-2,
+#view-new-tx .form-row-4 {
+  gap: 8px 12px !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+#view-new-tx .form-group {
+  margin-top: 0 !important;
+  margin-bottom: 8px !important;
+  gap: 3px !important;
+}
+#view-new-tx .form-group label:not(.toggle-option) {
+  font-size: 0.74rem !important;
+  margin-bottom: 1px !important;
+}
+#view-new-tx input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+#view-new-tx select {
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 4px 10px !important;
+  font-size: 0.84rem !important;
+  border-radius: 10px !important;
+}
+#view-new-tx .payment-method-toggle {
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 3px !important;
+  gap: 6px !important;
+  border-radius: 10px !important;
+  background: var(--fy-muted) !important;
+  border: 1.5px solid var(--fy-border) !important;
+}
+#view-new-tx .toggle-option {
+  height: 28px !important;
+  padding: 0 10px !important;
+  font-size: 0.8rem !important;
+  font-weight: 500 !important;
+  border-radius: 7px !important;
+  border: 1px solid transparent !important;
+  color: var(--fy-fg-muted) !important;
+  background: transparent !important;
+}
+#view-new-tx .payment-method-toggle:not(.type-toggle) .toggle-option:hover:not(.active) {
+  background: color-mix(in srgb, var(--fy-fg-muted) 8%, transparent) !important;
+  color: var(--fy-fg) !important;
+}
+#view-new-tx .payment-method-toggle:not(.type-toggle) .toggle-option.active {
+  background: var(--fy-soft) !important;
+  color: var(--fy-text) !important;
+  border: 1.5px solid color-mix(in srgb, var(--fy-600) 58%, transparent) !important;
+  font-weight: 600 !important;
+}
+#view-new-tx .type-toggle .toggle-option:has(input[value="expense"]) {
+  color: var(--fy-rose) !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+#view-new-tx .type-toggle .toggle-option.active:has(input[value="expense"]) {
+  background: var(--fy-rose-bg) !important;
+  border: 1.5px solid color-mix(in srgb, var(--fy-rose) 52%, transparent) !important;
+  font-weight: 600 !important;
+}
+#view-new-tx .type-toggle .toggle-option:has(input[value="income"]) {
+  color: var(--fy-text) !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+#view-new-tx .type-toggle .toggle-option.active:has(input[value="income"]) {
+  background: var(--fy-soft) !important;
+  border: 1.5px solid color-mix(in srgb, var(--fy-600) 58%, transparent) !important;
+  font-weight: 600 !important;
+}
+#view-new-tx input[type="checkbox"] {
+  accent-color: var(--fy-700);
+}
+#view-new-tx #tx-effective-group,
+#view-new-tx #tx-recurring-group {
+  padding: 2px 0 !important;
+  margin-bottom: 4px !important;
+  align-items: flex-start !important;
+}
+#view-new-tx #tx-effective-group label,
+#view-new-tx #tx-recurring-group label {
+  justify-content: flex-start !important;
+  text-align: left !important;
+}
+#view-new-tx #tx-recurring-group label span,
+#view-new-tx #tx-recurring-group label i,
+#view-new-tx #tx-recurring-group label svg {
+  color: var(--fy-text) !important;
+}
+#view-new-tx .installment-calc-preview {
+  background: var(--fy-soft) !important;
+  border: 1px solid color-mix(in srgb, var(--fy-600) 32%, transparent) !important;
+  border-radius: 10px !important;
+  padding: 5px 10px !important;
+  margin-top: 4px !important;
+  font-size: 0.8rem !important;
+}
+#view-new-tx #receipt-row {
+  margin-top: 8px !important;
+  padding-top: 10px !important;
+  margin-bottom: 8px !important;
+}
+#view-new-tx #tx-receipt-trigger-btn {
+  padding: 6px 14px !important;
+  font-size: 0.8rem !important;
+}
+#view-new-tx .form-submit-row {
+  margin-top: 10px !important;
+  gap: 10px !important;
+}
+#view-new-tx .form-submit-row .btn {
+  padding: 8px 18px !important;
+  font-size: 0.84rem !important;
+}
+@media (max-width: 600px) {
+  #view-new-tx .payment-method-toggle {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    height: auto !important;
+    min-height: 36px !important;
+    gap: 4px !important;
+  }
+  #view-new-tx .payment-method-toggle.type-toggle {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  #view-new-tx .toggle-option {
+    padding: 5px 6px !important;
+    min-height: 28px !important;
+    height: auto !important;
+    font-size: 0.75rem !important;
+    gap: 4px !important;
+    white-space: nowrap !important;
+  }
+}
