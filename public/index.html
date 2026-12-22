@@ -93,7 +93,8 @@
   <!-- Chart.js -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="style.css?v=8.5">
+  <link rel="stylesheet" href="style.css?v=10.0">
+  <link rel="stylesheet" href="fernly-theme.css?v=10.1">
 </head>
 <body>
 
@@ -140,6 +141,10 @@
       <div class="brand-badge">FM</div>
       <div class="system-title">FAMILY MONEY</div>
       <div class="prompt-subtitle">Digite seu PIN de Acesso (4 Dígitos)</div>
+
+      <div id="inactivity-lock-notice" class="fy-inactivity-banner hide">
+        🔒 Sessão bloqueada automaticamente após 5 minutos de inatividade. Digite seu PIN para continuar.
+      </div>
 
       <!-- 4 SLOTS DE PIN ILUMINADOS DIAMANTE -->
       <div class="pin-slots-wrapper" id="slots-container">
@@ -194,243 +199,323 @@
   <!-- ================= CONTAINER PRINCIPAL (APÓS LOGIN) ================= -->
   <div id="app-container" class="hide">
     
-    <!-- Header -->
-    <header class="app-header">
-      <div class="logo">
-        <i data-lucide="trending-up" class="logo-icon green-neon"></i>
-        <span class="hide-mobile"><span class="logo-text-family">FAMILY</span> <span class="green-neon">MONEY</span></span>
-      </div>
-      
-      <nav class="main-nav">
-        <button class="nav-link active" data-tab="dashboard">
-          <i data-lucide="layout-dashboard"></i>
-          <span class="nav-text-desktop">Dashboard</span>
-          <span class="nav-text-mobile">Dash</span>
+    <!-- SIDEBAR ESQUERDA EXPANSÍVEL/RECOLHÍVEL (FERNLY) -->
+    <aside id="fm-sidebar" aria-label="Menu Principal">
+      <div class="fy-sidebar-top">
+        <div class="fy-brand">
+          <div class="fy-brand-logo">
+            <i data-lucide="trending-up" style="width: 20px; height: 20px;"></i>
+          </div>
+          <div class="fy-brand-text">
+            <span class="fy-brand-title">FAMILY MONEY</span>
+            <span class="fy-brand-sub">Previsibilidade Familiar</span>
+          </div>
+        </div>
+        <button id="sidebar-collapse-btn" type="button" onclick="toggleSidebarCollapse()" title="Encolher / Expandir menu lateral" aria-label="Encolher ou expandir menu lateral">
+          <i data-lucide="panel-left-close" style="width: 16px; height: 16px;"></i>
         </button>
-        <button class="nav-link" data-tab="ai-agent" id="ai-agent-nav-btn">
+      </div>
+
+      <nav class="main-nav fy-sidebar-nav">
+        <div class="fy-sidebar-group-label">Menu</div>
+        <button class="nav-link active" data-tab="dashboard" title="Dashboard & Previsão 6M">
+          <i data-lucide="layout-dashboard"></i>
+          <span class="fy-nav-label">Dashboard</span>
+        </button>
+        <button class="nav-link" data-tab="cards" id="cards-nav-btn" title="Gestão de Cartões de Crédito">
+          <i data-lucide="credit-card"></i>
+          <span class="fy-nav-label">Cartões</span>
+          <span class="fy-nav-badge dark" id="nav-cards-count">0</span>
+        </button>
+        <button class="nav-link" data-tab="fixed" id="fixed-nav-btn" title="Despesas e Receitas Fixas">
+          <i data-lucide="repeat"></i>
+          <span class="fy-nav-label">Despesas Fixas</span>
+          <span class="fy-nav-badge" id="nav-fixed-count">0</span>
+        </button>
+        <button class="nav-link" data-tab="calendar" id="calendar-nav-btn" title="Calendário Financeiro">
+          <i data-lucide="calendar-days"></i>
+          <span class="fy-nav-label">Calendário</span>
+        </button>
+        <button class="nav-link" data-tab="new-tx" id="new-tx-nav-btn" title="Novo Lançamento">
+          <i data-lucide="plus-circle"></i>
+          <span class="fy-nav-label">Novo Lançamento</span>
+        </button>
+        <button class="nav-link" data-tab="reports" id="reports-nav-btn" title="Relatórios">
+          <i data-lucide="bar-chart-2"></i>
+          <span class="fy-nav-label">Relatórios</span>
+        </button>
+        <button class="nav-link" data-tab="ai-agent" id="ai-agent-nav-btn" title="Especialista IA 24h (Morgan)">
           <i data-lucide="bot"></i>
-          <span class="nav-text-desktop">Especialista IA 24h</span>
-          <span class="nav-text-mobile">IA 24h</span>
+          <span class="fy-nav-label">Morgan IA 24h</span>
           <span class="ai-nav-pulse-dot" title="Monitoramento Ativo 24h"></span>
         </button>
-        <button class="nav-link" data-tab="reports" id="reports-nav-btn">
-          <i data-lucide="bar-chart-2"></i>
-          <span class="nav-text-desktop">Relatórios</span>
-          <span class="nav-text-mobile">Rel</span>
-        </button>
-        <button class="nav-link" data-tab="new-tx" id="new-tx-nav-btn">
-          <i data-lucide="plus-circle"></i>
-          <span class="nav-text-desktop">Novo Lançamento</span>
-          <span class="nav-text-mobile">Novo</span>
-        </button>
-        <button class="nav-link" data-tab="calculator" id="calculator-nav-btn">
+        <button class="nav-link" data-tab="calculator" id="calculator-nav-btn" title="Calculadora Financeira">
           <i data-lucide="calculator"></i>
-          <span class="nav-text-desktop">Calculadora</span>
-          <span class="nav-text-mobile">Calc</span>
+          <span class="fy-nav-label">Calculadora</span>
         </button>
-        <button class="nav-link" id="admin-nav-btn" data-tab="admin">
+
+        <div class="fy-sidebar-group-label">Geral</div>
+        <button class="nav-link" id="admin-nav-btn" data-tab="admin" title="Administração">
           <i data-lucide="settings"></i>
-          <span class="nav-text-desktop">Administração</span>
-          <span class="nav-text-mobile">Adm</span>
-        </button>
-        <button class="nav-logout-btn" id="logout-btn-mobile" title="Sair do App">
-          <i data-lucide="log-out"></i>
+          <span class="fy-nav-label">Administração</span>
         </button>
       </nav>
-      
-      <div class="header-profile" style="display: flex; align-items: center; gap: 8px;">
-        <button id="refresh-data-btn" class="refresh-pill-btn liquid-glass" type="button" onclick="triggerManualRefresh()" title="Sincronizar e Atualizar Dados Agora">
-          <i data-lucide="rotate-cw" id="refresh-btn-icon"></i>
-          <span class="refresh-btn-text hide-mobile">Atualizar</span>
-        </button>
-        <button id="theme-toggle-btn" class="theme-toggle-pill" type="button" title="Alternar entre Modo Apple e Modo Escuro">
-          <i data-lucide="sun-moon"></i>
-          <span id="theme-toggle-text">Modo Apple</span>
-        </button>
-        <span class="user-badge" id="user-display-name">Carregando...</span>
-        <button id="logout-btn" title="Sair do App">
-          <i data-lucide="log-out"></i>
-        </button>
+
+      <!-- Card escuro compacto de resumo no rodapé da sidebar -->
+      <div class="fy-swirl fy-sidebar-goal">
+        <div style="font-size: 0.72rem; opacity: 0.85;">Saldo Consolidado</div>
+        <div id="sidebar-goal-balance" style="font-size: 1.2rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums;">R$ 0,00</div>
+        <div id="sidebar-goal-sub" style="font-size: 0.7rem; color: #b9d4c3; margin-top: 2px;">Bloqueio auto.: 5 min</div>
+        <button type="button" class="fy-sidebar-goal-btn" onclick="switchTabFromUi('cards')">Ver Cartões</button>
       </div>
-    </header>
+    </aside>
 
-    <!-- Conteúdo Principal -->
-    <main class="app-content">
-      
-      <!-- Lado Esquerdo: Resumo de Contas e Cartões -->
-      <aside class="sidebar-info">
-        
-        <!-- Saldos Bancários -->
-        <section class="info-section glass">
-          <div class="section-header">
-            <h3><i data-lucide="wallet" class="green-neon"></i> Nossas Contas</h3>
-          </div>
-          <div class="accounts-list" id="sidebar-accounts">
-            <!-- Inserido dinamicamente -->
-          </div>
-          <div class="accounts-total">
-            <span>Saldo Líquido Total</span>
-            <span class="amount positive" id="sidebar-total-balance">R$ 0,00</span>
-          </div>
-        </section>
-
-        <!-- Cartões de Crédito -->
-        <section class="info-section glass">
-          <div class="section-header">
-            <h3><i data-lucide="credit-card" class="purple-neon"></i> Cartões de Crédito</h3>
-          </div>
-          <div class="cards-list" id="sidebar-cards">
-            <!-- Inserido dinamicamente -->
-          </div>
-        </section>
-
-      </aside>
-
-      <!-- Lado Direito: Telas Ativas -->
-      <div class="view-container">
-
-        <!-- TELA 1: DASHBOARD -->
-        <div id="view-dashboard" class="tab-view active-view">
-          
-          <!-- Cabeçalho Dashboard -->
-          <div class="view-header">
-            <div>
-              <h2 style="font-size: 1.6rem;">Provisão para os Próximos 6 Meses</h2>
-              <p class="subtitle text-pastel-purple">Simulação de receitas recorrentes, despesas fixas e parcelamentos de faturas</p>
-            </div>
-            <div class="actions">
-              <button id="export-csv-btn" class="btn btn-outline">
-                <i data-lucide="download"></i> Exportar Lançamentos
-              </button>
+    <!-- COLUNA PRINCIPAL DIREITA -->
+    <div class="fy-main-column">
+      <!-- Topbar -->
+      <header class="app-header">
+        <div class="fy-topbar-left">
+          <div class="fy-mobile-brand">
+            <div class="fy-brand-logo" style="width: 32px; height: 32px;">
+              <i data-lucide="trending-up" style="width: 17px; height: 17px;"></i>
             </div>
           </div>
-
-          <!-- Cards de Previsão por Mês -->
-          <div class="forecast-grid" id="forecast-cards-container">
-            <!-- Preenchido dinamicamente com 6 meses de projeção -->
+          <div class="fy-search-wrap">
+            <i data-lucide="search"></i>
+            <input type="search" id="fy-global-search" oninput="handleGlobalSearch(this.value)" placeholder="Buscar despesas, cartões, fixas..." autocomplete="off">
           </div>
-
-          <!-- Detalhamento Inline do Mês Selecionado (Abaixo dos cards) -->
-          <div id="inline-month-detail" class="inline-detail-card glass">
-            <div class="inline-detail-header">
-              <h3 id="inline-month-title">Detalhamento Financeiro - Selecione um mês</h3>
-            </div>
-            
-            <div class="inline-summary-row">
-              <!-- Faturas de Cartões (Subiu ao lado do Mapa de Despesas) -->
-              <div class="summary-box glass">
-                <h4><i data-lucide="credit-card" class="red-neon"></i> Faturas de Cartões</h4>
-                <div class="table-responsive">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Cartão</th>
-                        <th>Vencimento</th>
-                        <th>Valor</th>
-                        <th style="text-align: right;">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody id="inline-cards-tbody">
-                      <!-- Inserido dinamicamente -->
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              
-              <!-- Mapa de Despesas (% da Receita) -->
-              <div class="summary-box glass">
-                <h4><i data-lucide="pie-chart" class="text-pastel-purple"></i> Mapa de Despesas (% da Receita)</h4>
-                <div class="category-breakdown-list" id="inline-category-breakdown">
-                  <!-- Inserido dinamicamente -->
-                </div>
-              </div>
-            </div>
-
-            <!-- Contas e Lançamentos Fixos (Ocupando a largura total dos dois cards de cima) -->
-            <div class="inline-fixed-fullwidth">
-              <div class="summary-box glass">
-                <h4><i data-lucide="list" class="green-neon"></i> Contas e Lançamentos Fixos</h4>
-                <div class="table-responsive">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Descrição</th>
-                        <th>Vencimento</th>
-                        <th>Tipo</th>
-                        <th>Valor</th>
-                        <th style="text-align: right;">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody id="inline-fixed-tbody">
-                      <!-- Inserido dinamicamente -->
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Tabela de Lançamentos Recentes -->
-          <div class="recent-transactions-card glass">
-            <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; padding: 15px 20px;">
-              <h3 style="margin: 0; white-space: nowrap;"><i data-lucide="list" class="green-neon"></i> Últimos Lançamentos Realizados</h3>
-              
-              <div class="search-filter-row" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; width: auto; flex-grow: 1; justify-content: flex-end;">
-                <select id="tx-filter-payment-method" style="width: 120px; height: 32px; font-size: 0.8rem; padding: 0 8px;">
-                  <option value="">Forma Pagto.</option>
-                  <option value="card">Cartão</option>
-                  <option value="account">Conta</option>
-                  <option value="transfer">Transferência</option>
-                </select>
-                
-                <select id="tx-filter-category" style="width: 110px; height: 32px; font-size: 0.8rem; padding: 0 8px;">
-                  <option value="">Categoria</option>
-                </select>
-                
-                <div style="display: flex; gap: 4px; align-items: center; background: rgba(0,0,0,0.15); border: 1px solid var(--border-color); border-radius: 6px; padding: 0 6px; height: 32px; box-sizing: border-box; width: 95px;">
-                  <span style="font-size: 0.65rem; color: var(--text-muted); white-space: nowrap;">Mín: R$</span>
-                  <input type="number" id="tx-filter-min-val" placeholder="0" style="width: 100%; border: none; background: transparent; color: #fff; padding: 0; font-size: 0.8rem; outline: none; height: 100%;">
-                </div>
-                
-                <input type="date" id="tx-filter-start-date" style="height: 32px; font-size: 0.8rem; padding: 0 6px; width: 115px;">
-                <input type="date" id="tx-filter-end-date" style="height: 32px; font-size: 0.8rem; padding: 0 6px; width: 115px;">
-                
-                <button onclick="clearTxFilters()" class="btn btn-outline" style="width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center;" title="Limpar Filtros">
-                  <i data-lucide="x" style="width: 14px; height: 14px;"></i>
-                </button>
-
-                <button onclick="exportSelectedTransactionsPDF()" class="btn btn-outline" style="width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center; border-color: var(--neon-purple); color: #fff;" title="Gerar PDF dos Selecionados">
-                  <i data-lucide="file-text" style="width: 14px; height: 14px; color: var(--neon-purple);"></i>
-                </button>
-              </div>
-            </div>
-            <div class="table-responsive">
-              <table>
-                <thead>
-                  <tr>
-                    <th style="width: 40px; text-align: center;"><input type="checkbox" id="tx-select-all" onclick="toggleSelectAllTransactions(this)" style="cursor: pointer; width: 16px; height: 16px;"></th>
-                    <th>Data</th>
-                    <th>Lançamento</th>
-                    <th>Categoria</th>
-                    <th>Quem Lançou</th>
-                    <th>Forma de Pagamento</th>
-                    <th>Parcelamento</th>
-                    <th>Valor</th>
-                    <th style="text-align: center;">Recibo</th>
-                    <th>Ações</th>
-                  </tr>
-                </thead>
-                <tbody id="transactions-tbody">
-                  <!-- Inserido dinamicamente -->
-                </tbody>
-              </table>
-            </div>
-            <div id="tx-pagination-container" style="display: flex; justify-content: space-between; align-items: center; padding: 15px; border-top: 1px solid var(--border-color); flex-wrap: wrap; gap: 10px;">
-              <!-- Dinâmico -->
-            </div>
-          </div>
-
         </div>
+        
+        <div class="header-profile">
+          <div class="fy-density-pill" role="group" aria-label="Densidade visual">
+            <button type="button" id="btn-density-compact" class="fy-density-btn active" onclick="setFernlyDensity('compact')">Compacto</button>
+            <button type="button" id="btn-density-standard" class="fy-density-btn" onclick="setFernlyDensity('standard')">Padrão</button>
+          </div>
+          <div class="fy-accent-dots" title="Cor de destaque">
+            <button type="button" class="fy-accent-dot active" data-accent="#1d7347" style="background:#1d7347;" onclick="setFernlyAccent('#1d7347')" title="Floresta"></button>
+            <button type="button" class="fy-accent-dot" data-accent="#1f4fa8" style="background:#1f4fa8;" onclick="setFernlyAccent('#1f4fa8')" title="Oceano"></button>
+            <button type="button" class="fy-accent-dot" data-accent="#0f766e" style="background:#0f766e;" onclick="setFernlyAccent('#0f766e')" title="Teal"></button>
+            <button type="button" class="fy-accent-dot" data-accent="#b1491d" style="background:#b1491d;" onclick="setFernlyAccent('#b1491d')" title="Âmbar"></button>
+          </div>
+          <button id="refresh-data-btn" class="refresh-pill-btn" type="button" onclick="triggerManualRefresh()" title="Sincronizar e Atualizar Dados Agora">
+            <i data-lucide="rotate-cw" id="refresh-btn-icon" style="width: 14px; height: 14px;"></i>
+            <span class="refresh-btn-text hide-mobile">Atualizar</span>
+          </button>
+          <button id="theme-toggle-btn" class="theme-toggle-pill" type="button" title="Alternar entre Modo Claro e Modo Escuro">
+            <i data-lucide="sun-moon" style="width: 14px; height: 14px;"></i>
+            <span id="theme-toggle-text" class="hide-mobile">Modo Claro</span>
+          </button>
+          <span class="user-badge" id="user-display-name">Carregando...</span>
+          <button id="logout-btn" title="Sair e Bloquear (PIN)">
+            <i data-lucide="log-out" style="width: 15px; height: 15px;"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- Conteúdo Principal -->
+      <main class="app-content">
+        
+        <!-- Lado Direito: Telas Ativas -->
+        <div class="view-container">
+
+          <!-- TELA 1: DASHBOARD (PREVISIBILIDADE 6M EM MÁXIMA EVIDÊNCIA) -->
+          <div id="view-dashboard" class="tab-view active-view">
+            
+            <!-- Cabeçalho Dashboard -->
+            <div class="view-header">
+              <div>
+                <h2>Dashboard &amp; Previsibilidade 6 Meses</h2>
+                <p class="subtitle">Receitas, contas fixas, faturas de cartão e projeção acumulada em um só olhar</p>
+              </div>
+              <div class="actions">
+                <button type="button" class="btn btn-primary" onclick="switchTabFromUi('new-tx')">
+                  <i data-lucide="plus" style="width: 15px; height: 15px;"></i> Novo Lançamento
+                </button>
+                <button id="export-csv-btn" class="btn btn-outline">
+                  <i data-lucide="download" style="width: 15px; height: 15px;"></i> Exportar CSV
+                </button>
+              </div>
+            </div>
+
+            <!-- 1. FAIXA DE 4 KPIs EXECUTIVOS COMPACTOS -->
+            <div id="fy-dash-kpis" class="fy-kpi-grid">
+              <!-- Preenchido via fernly-modules.js -->
+            </div>
+
+            <!-- 2. FAIXA PROTAGONISTA: 6 CARDS DE PREVISÃO (Receita, Despesas Fixas, Cartões, Sobra, Projeção) -->
+            <section class="fy-forecast-section" id="fy-forecast-section">
+              <div class="fy-section-title-row">
+                <h3><i data-lucide="calendar-range" style="width: 16px; height: 16px; color: var(--fy-mark);"></i> Previsão dos Próximos 6 Meses</h3>
+                <span class="fy-section-hint">Clique em um mês para atualizar o detalhamento, os gráficos e os KPIs</span>
+              </div>
+              <div class="forecast-grid" id="forecast-cards-container">
+                <!-- Preenchido dinamicamente com 6 meses de projeção -->
+              </div>
+            </section>
+
+            <!-- 3. BENTO ANALYTICS FERNLY (Gráfico de Pílulas + Gauge + Melhor Cartão + Total Cartões) -->
+            <div class="fy-bento-analytics">
+              <div class="fy-widget-card" id="fy-pill-chart-box"></div>
+              <div class="fy-widget-card" id="fy-gauge-box"></div>
+              <div class="fy-right-stack">
+                <div class="fy-widget-card" id="fy-best-card-box"></div>
+                <div class="fy-widget-card fy-swirl" id="fy-cards-swirl-box"></div>
+              </div>
+            </div>
+
+            <!-- 4. FAIXA COMPACTA DE CONTAS BANCÁRIAS (Preserva IDs legados #sidebar-accounts / #sidebar-total-balance / #sidebar-cards) -->
+            <aside class="sidebar-info fy-accounts-strip">
+              <div class="fy-section-title-row" style="margin-bottom: 4px;">
+                <h3><i data-lucide="wallet" style="width: 16px; height: 16px; color: var(--fy-mark);"></i> Nossas Contas</h3>
+                <span class="fy-section-hint">Saldo Líquido Total: <strong class="green-neon tabular-nums" id="sidebar-total-balance">R$ 0,00</strong></span>
+              </div>
+              <div class="accounts-list" id="sidebar-accounts">
+                <!-- Inserido dinamicamente -->
+              </div>
+              <div id="sidebar-cards" class="hide" aria-hidden="true"></div>
+            </aside>
+
+            <!-- 5. Detalhamento Inline do Mês Selecionado -->
+            <div id="inline-month-detail" class="inline-detail-card glass">
+              <div class="inline-detail-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <h3 id="inline-month-title" style="margin:0;">Detalhamento Financeiro - Selecione um mês</h3>
+                <button type="button" class="btn btn-outline" style="padding: 5px 12px !important; font-size: 0.78rem !important;" onclick="switchTabFromUi('cards')">
+                  Abrir Gestão Completa de Cartões →
+                </button>
+              </div>
+              
+              <div class="inline-summary-row">
+                <!-- Faturas de Cartões -->
+                <div class="summary-box glass">
+                  <h4><i data-lucide="credit-card" class="red-neon"></i> Faturas de Cartões</h4>
+                  <div class="table-responsive">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Cartão</th>
+                          <th>Vencimento</th>
+                          <th>Valor</th>
+                          <th style="text-align: right;">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody id="inline-cards-tbody">
+                        <!-- Inserido dinamicamente -->
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                
+                <!-- Mapa de Despesas (% da Receita) -->
+                <div class="summary-box glass">
+                  <h4><i data-lucide="pie-chart" class="text-pastel-purple"></i> Mapa de Despesas (% da Receita)</h4>
+                  <div class="category-breakdown-list" id="inline-category-breakdown">
+                    <!-- Inserido dinamicamente -->
+                  </div>
+                </div>
+              </div>
+
+              <!-- Contas e Lançamentos Fixos (com Modalidade e Vigência) -->
+              <div class="inline-fixed-fullwidth">
+                <div class="summary-box glass">
+                  <h4><i data-lucide="list" class="green-neon"></i> Contas e Lançamentos Fixos do Mês</h4>
+                  <div class="table-responsive">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Descrição</th>
+                          <th>Vencimento</th>
+                          <th>Modalidade / Origem</th>
+                          <th>Vigência</th>
+                          <th>Tipo</th>
+                          <th>Valor</th>
+                          <th style="text-align: right;">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody id="inline-fixed-tbody">
+                        <!-- Inserido dinamicamente -->
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6. Tabela de Lançamentos Recentes -->
+            <div class="recent-transactions-card glass">
+              <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 16px;">
+                <h3 style="margin: 0; white-space: nowrap; font-size: 0.96rem;"><i data-lucide="list" class="green-neon" style="width:16px; height:16px; vertical-align:middle;"></i> Últimos Lançamentos Realizados</h3>
+                
+                <div class="search-filter-row" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; width: auto; flex-grow: 1; justify-content: flex-end;">
+                  <select id="tx-filter-payment-method" style="width: 120px; height: 32px; font-size: 0.8rem; padding: 0 8px;">
+                    <option value="">Forma Pagto.</option>
+                    <option value="card">Cartão</option>
+                    <option value="account">Conta</option>
+                    <option value="transfer">Transferência</option>
+                  </select>
+                  
+                  <select id="tx-filter-category" style="width: 115px; height: 32px; font-size: 0.8rem; padding: 0 8px;">
+                    <option value="">Categoria</option>
+                  </select>
+                  
+                  <div style="display: flex; gap: 4px; align-items: center; border: 1px solid var(--border-color); border-radius: 10px; padding: 0 6px; height: 32px; box-sizing: border-box; width: 100px; background: var(--fy-muted);">
+                    <span style="font-size: 0.7rem; color: var(--text-muted); white-space: nowrap;">Mín:</span>
+                    <input type="number" id="tx-filter-min-val" placeholder="0" style="width: 100%; border: none !important; background: transparent !important; padding: 0; font-size: 0.8rem; outline: none; height: 100%;">
+                  </div>
+                  
+                  <input type="date" id="tx-filter-start-date" style="height: 32px; font-size: 0.8rem; padding: 0 6px; width: 120px;">
+                  <input type="date" id="tx-filter-end-date" style="height: 32px; font-size: 0.8rem; padding: 0 6px; width: 120px;">
+                  
+                  <button onclick="clearTxFilters()" class="btn btn-outline" style="width: 32px; height: 32px; padding: 0 !important; display: flex; align-items: center; justify-content: center;" title="Limpar Filtros">
+                    <i data-lucide="x" style="width: 14px; height: 14px;"></i>
+                  </button>
+
+                  <button onclick="exportSelectedTransactionsPDF()" class="btn btn-outline" style="width: 32px; height: 32px; padding: 0 !important; display: flex; align-items: center; justify-content: center;" title="Gerar PDF dos Selecionados">
+                    <i data-lucide="file-text" style="width: 14px; height: 14px;"></i>
+                  </button>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width: 36px; text-align: center;"><input type="checkbox" id="tx-select-all" onclick="toggleSelectAllTransactions(this)" style="cursor: pointer; width: 15px; height: 15px;"></th>
+                      <th>Data</th>
+                      <th>Lançamento</th>
+                      <th>Categoria</th>
+                      <th>Quem Lançou</th>
+                      <th>Forma de Pagamento</th>
+                      <th>Parcelamento</th>
+                      <th>Valor</th>
+                      <th style="text-align: center;">Recibo</th>
+                      <th>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody id="transactions-tbody">
+                    <!-- Inserido dinamicamente -->
+                  </tbody>
+                </table>
+              </div>
+              <div id="tx-pagination-container" style="display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; border-top: 1px solid var(--border-color); flex-wrap: wrap; gap: 10px;">
+                <!-- Dinâmico -->
+              </div>
+            </div>
+
+          </div>
+
+          <!-- NOVA TELA: CARTÕES DE CRÉDITO -->
+          <div id="view-cards" class="tab-view">
+            <div id="fy-cards-view-root"></div>
+          </div>
+
+          <!-- NOVA TELA: DESPESAS FIXAS / RECORRENTES -->
+          <div id="view-fixed" class="tab-view">
+            <div id="fy-fixed-view-root"></div>
+          </div>
+
+          <!-- NOVA TELA: CALENDÁRIO FINANCEIRO -->
+          <div id="view-calendar" class="tab-view">
+            <div id="fy-calendar-view-root"></div>
+          </div>
 
         <!-- TELA: RELATÓRIOS (NOVA) -->
         <div id="view-reports" class="tab-view">
@@ -1055,6 +1140,10 @@
                       <input type="number" min="1" max="31" id="card-due" placeholder="Ex: 12" required>
                     </div>
                   </div>
+                  <div class="form-group" style="margin-top: 10px;">
+                    <label for="card-limit">Limite de Crédito (R$) <span style="color:var(--text-muted); font-weight:normal;">(opcional)</span></label>
+                    <input type="number" min="0" step="100" id="card-limit" placeholder="Ex: 15000">
+                  </div>
                   <div style="display: flex; gap: 15px; margin-top: 15px; flex-wrap: wrap;">
                     <button type="submit" class="btn btn-primary" style="width: auto; padding: 12px 25px;">Salvar Cartão</button>
                     <button type="button" id="clear-card-form-btn" class="btn btn-outline hide" style="width: auto; padding: 12px 25px;">Cancelar Edição</button>
@@ -1070,6 +1159,7 @@
                         <th>Cartão</th>
                         <th>Fechamento</th>
                         <th>Vencimento</th>
+                        <th>Limite</th>
                         <th>Conta para Débito</th>
                         <th>Ações</th>
                       </tr>
@@ -1140,6 +1230,23 @@
                       </select>
                     </div>
                   </div>
+                  <div class="form-row-3" style="margin-top: 10px;">
+                    <div class="form-group">
+                      <label for="fixed-recurrence-mode">Vigência / Recorrência</label>
+                      <select id="fixed-recurrence-mode" onchange="toggleFixedDurationFields(this.value)">
+                        <option value="indefinite">∞ Contínua (sem prazo final)</option>
+                        <option value="limited">⏱️ Prazo Determinado (meses)</option>
+                      </select>
+                    </div>
+                    <div class="form-group hide" id="fixed-start-month-group">
+                      <label for="fixed-start-month">Mês de Início</label>
+                      <input type="month" id="fixed-start-month">
+                    </div>
+                    <div class="form-group hide" id="fixed-duration-months-group">
+                      <label for="fixed-duration-months">Duração Total (meses)</label>
+                      <input type="number" min="1" max="360" id="fixed-duration-months" placeholder="Ex: 12, 24, 60">
+                    </div>
+                  </div>
                   <div style="display: flex; gap: 15px; margin-top: 15px; flex-wrap: wrap;">
                     <button type="submit" class="btn btn-primary" style="width: auto; padding: 12px 25px;">Salvar Item Fixo</button>
                     <button type="button" id="clear-fixed-form-btn" class="btn btn-outline hide" style="width: auto; padding: 12px 25px;">Cancelar Edição</button>
@@ -1157,7 +1264,8 @@
                         <th>Dia</th>
                         <th>Tipo</th>
                         <th>Categoria</th>
-                        <th>Conta</th>
+                        <th>Modalidade / Origem</th>
+                        <th>Vigência</th>
                         <th>Ações</th>
                       </tr>
                     </thead>
@@ -1673,6 +1781,58 @@
       </div>
 
     </main>
+    </div><!-- /.fy-main-column -->
+  </div><!-- /#app-container -->
+
+  <!-- ================= MOBILE BOTTOM PILL TABBAR (FERNLY) ================= -->
+  <div id="fy-mobile-scrim" onclick="toggleMobileSheet(false)"></div>
+  <div id="fy-mobile-sheet" aria-label="Mais seções">
+    <div style="display:flex; justify-content:space-between; align-items:center; padding: 2px 6px 8px;">
+      <strong style="font-size:0.9rem;">Mais seções</strong>
+      <button type="button" onclick="toggleMobileSheet(false)" class="btn-edit" aria-label="Fechar">✕</button>
+    </div>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('new-tx'); toggleMobileSheet(false);">
+      <i data-lucide="plus-circle" style="width:17px;height:17px;"></i> Novo Lançamento
+    </button>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('calendar'); toggleMobileSheet(false);">
+      <i data-lucide="calendar-days" style="width:17px;height:17px;"></i> Calendário Financeiro
+    </button>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('reports'); toggleMobileSheet(false);">
+      <i data-lucide="bar-chart-2" style="width:17px;height:17px;"></i> Relatórios
+    </button>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('ai-agent'); toggleMobileSheet(false);">
+      <i data-lucide="bot" style="width:17px;height:17px;"></i> Morgan IA 24h
+    </button>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('calculator'); toggleMobileSheet(false);">
+      <i data-lucide="calculator" style="width:17px;height:17px;"></i> Calculadora
+    </button>
+    <button type="button" class="fy-sheet-item" onclick="switchTabFromUi('admin'); toggleMobileSheet(false);">
+      <i data-lucide="settings" style="width:17px;height:17px;"></i> Administração
+    </button>
+    <div style="border-top: 1px solid var(--fy-border); margin: 6px 0;"></div>
+    <button type="button" class="fy-sheet-item nav-logout-btn" id="logout-btn-mobile" style="color: var(--fy-rose);">
+      <i data-lucide="log-out" style="width:17px;height:17px;"></i> Sair / Bloquear PIN
+    </button>
+  </div>
+  <div id="fy-mobile-tabbar" aria-label="Navegação móvel">
+    <div class="fy-mobile-pill">
+      <button type="button" class="fy-mtab-btn active" data-mtab="dashboard" onclick="switchTabFromUi('dashboard')">
+        <i data-lucide="layout-dashboard"></i>
+        <span>Dash</span>
+      </button>
+      <button type="button" class="fy-mtab-btn" data-mtab="cards" onclick="switchTabFromUi('cards')">
+        <i data-lucide="credit-card"></i>
+        <span>Cartões</span>
+      </button>
+      <button type="button" class="fy-mtab-btn" data-mtab="fixed" onclick="switchTabFromUi('fixed')">
+        <i data-lucide="repeat"></i>
+        <span>Fixas</span>
+      </button>
+      <button type="button" class="fy-mtab-btn" data-mtab="more" onclick="toggleMobileSheet()">
+        <i data-lucide="ellipsis"></i>
+        <span>Mais</span>
+      </button>
+    </div>
   </div>
 
   <!-- Modal de Visualização de Recibo -->
@@ -1696,7 +1856,7 @@
 
   <!-- Botão e Modal de Diagnóstico do Desenvolvedor -->
   <button id="dev-diag-trigger" style="position: fixed; bottom: 15px; right: 15px; z-index: 999999; background: rgba(39, 39, 42, 0.85); color: #f4f4f5; border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-radius: 50px; padding: 8px 16px; font-size: 0.78rem; font-weight: 500; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,0.4); display: flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
-    🛠️ Diagnóstico (v6.2)
+    🛠️ Diagnóstico (v10.0)
   </button>
 
   <div id="dev-diag-modal" class="hide" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.8); z-index: 9999999; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(12px);">
@@ -2108,6 +2268,7 @@ Dados: ${JSON.stringify(familyData)}`;
     </div>
   </div>
 
-  <script src="app.js?v=9.3"></script>
+  <script src="app.js?v=10.0"></script>
+  <script src="fernly-modules.js?v=10.0"></script>
 </body>
 </html>

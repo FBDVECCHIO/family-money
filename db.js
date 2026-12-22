@@ -334,6 +334,10 @@ async function initPostgresSchema() {
         month integer NOT NULL,
         created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL
       );
+      ALTER TABLE cards ADD COLUMN IF NOT EXISTS credit_limit numeric(12, 2) DEFAULT 0;
+      ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS recurrence_mode text DEFAULT 'indefinite';
+      ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS start_month text;
+      ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS duration_months integer;
     `);
     console.log('[DB] Schema do PostgreSQL verificado/criado com sucesso.');
   } catch (err) {

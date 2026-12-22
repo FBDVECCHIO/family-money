@@ -38,6 +38,7 @@ CREATE TABLE cards (
   closing_day integer NOT NULL CHECK (closing_day >= 1 AND closing_day <= 31),
   due_day integer NOT NULL CHECK (due_day >= 1 AND due_day <= 31),
   account_id bigint REFERENCES accounts(id) ON DELETE CASCADE NOT NULL,
+  credit_limit numeric(12, 2) DEFAULT 0,
   created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
@@ -52,8 +53,17 @@ CREATE TABLE fixed_items (
   card_id bigint REFERENCES cards(id) ON DELETE CASCADE, -- Vinculação a cartão de crédito para assinaturas
   category_id bigint REFERENCES categories(id) ON DELETE SET NULL,
   tag_id bigint,
+  recurrence_mode text DEFAULT 'indefinite',
+  start_month text,
+  duration_months integer,
   created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- Migrações incrementais seguras para bases existentes
+ALTER TABLE cards ADD COLUMN IF NOT EXISTS credit_limit numeric(12, 2) DEFAULT 0;
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS recurrence_mode text DEFAULT 'indefinite';
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS start_month text;
+ALTER TABLE fixed_items ADD COLUMN IF NOT EXISTS duration_months integer;
 
 -- Tags para Filtros Inteligentes
 CREATE TABLE IF NOT EXISTS tags (

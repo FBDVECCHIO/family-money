@@ -50,6 +50,7 @@ let state = {
   forecast: [],
   trendChart: null,
   activeTab: 'dashboard',
+  selectedMonthIdx: 0,
   users: [],
   backups: [],
   editingEntity: {
@@ -771,6 +772,9 @@ async function initApp() {
     };
 
     // 1. EXIBIR IMEDIATAMENTE A INTERFACE DO APP (Elimina delay e tela branca)
+    const lockNotice = document.getElementById('inactivity-lock-notice');
+    if (lockNotice) lockNotice.classList.add('hide');
+    if (typeof window.resetInactivityTimer === 'function') window.resetInactivityTimer();
     document.getElementById('login-container').classList.add('hide');
     document.getElementById('app-container').classList.remove('remove');
     document.getElementById('app-container').classList.remove('hide');
@@ -828,27 +832,10 @@ async function initApp() {
 }
 
 function adaptNavForMobile() {
-  try {
-    const nav = document.querySelector('.main-nav');
-    const header = document.querySelector('.app-header');
-    const container = document.getElementById('app-container');
-    if (!nav || !header || !container) return;
-    if (window.innerWidth <= 768) {
-      if (nav.parentElement !== container) {
-        container.appendChild(nav);
-      }
-    } else {
-      if (nav.parentElement !== header) {
-        const profile = header.querySelector('.header-profile');
-        if (profile) {
-          header.insertBefore(nav, profile);
-        } else {
-          header.appendChild(nav);
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('Erro ao adaptar navegação móvel:', e);
+  // Layout Fernly v10 usa sidebar esquerda no desktop e pill tabbar nativa no mobile
+  // Não mover .main-nav para evitar quebrar a estrutura semântica da sidebar.
+  if (typeof window.syncMobileTabBar === 'function' && state && state.activeTab) {
+    window.syncMobileTabBar(state.activeTab);
   }
 }
 window.addEventListener('resize', adaptNavForMobile);
@@ -1126,6 +1113,12 @@ function calculateForecast(accounts, cards, fixedItems, transactions) {
   // 1. Processar Receitas Recorrentes e Despesas Fixas por mês
   forecastMonths.forEach((m, monthIdx) => {
     fixedItems.forEach(item => {
+      // Respeitar vigência / prazo determinado quando configurado
+      if (typeof window.getFixedDurationInfo === 'function') {
+        const durCheck = window.getFixedDurationInfo(item, m.year, m.month);
+        if (!durCheck.isActive) return;
+      }
+
       const cardIdNum = item.card_id || item.cardId;
       const amount = parseFloat(item.amount);
       const itemDetail = {
@@ -1133,7 +1126,12 @@ function calculateForecast(accounts, cards, fixedItems, transactions) {
         description: item.description,
         amount: amount,
         dayOfMonth: item.day_of_month || item.dayOfMonth,
-        category_id: item.category_id || item.categoryId || null
+        category_id: item.category_id || item.categoryId || null,
+        account_id: item.account_id || item.accountId || null,
+        card_id: cardIdNum || null,
+        recurrence_mode: item.recurrence_mode || 'indefinite',
+        start_month: item.start_month || null,
+        duration_months: item.duration_months || null
       };
 
       if (item.type === 'income') {
@@ -1237,7 +1235,9 @@ function calculateForecast(accounts, cards, fixedItems, transactions) {
           description: `${tx.description} (${i + 1}/${installmentsNum})`,
           amount: installmentValue,
           cardName: card.name,
-          date: tx.date
+          date: tx.date,
+          installments: installmentsNum,
+          installmentNumber: i + 1
         });
       }
     }
@@ -1392,12 +1392,14 @@ function renderDashboard() {
     }
     const subtotalsHtml = subtotalsHtmlArr.join('');
 
+    const isSel = idx === (state.selectedMonthIdx || 0);
     return `
-      <div class="forecast-card glass ${isBalanceNegative ? 'alert-deficit' : ''}" data-month-index="${idx}" style="border: 1px solid rgba(168, 85, 247, 0.15); transition: border-color 0.3s ease;">
-        <div class="forecast-month-label" style="justify-content: center; text-transform: uppercase; font-weight: 700; border-bottom: none; padding-bottom: 0;">
-          ${m.label.toUpperCase()}
+      <div class="forecast-card glass ${isBalanceNegative ? 'alert-deficit' : ''} ${isSel ? 'is-selected' : ''}" data-month-index="${idx}">
+        <div class="forecast-month-label">
+          <span>${m.label.toUpperCase()}</span>
+          ${isSel ? '<span class="fy-badge fy-badge-ok" style="font-size:0.65rem;padding:1px 6px;">Ativo</span>' : ''}
         </div>
-        <div class="forecast-values" style="margin-top: 10px;">
+        <div class="forecast-values">
           <div class="forecast-val-row value-positive">
             <span>Receitas:</span>
             <span>${formatCurrency(m.totalIncomes)}</span>
@@ -1406,41 +1408,42 @@ function renderDashboard() {
             <span>Contas:</span>
             <span class="red-neon">-${formatCurrency(m.fixedExpenses.reduce((sum, e) => sum + e.amount, 0))}</span>
           </div>
-          <div class="forecast-val-row" style="margin-bottom: 2px;">
+          <div class="forecast-val-row">
             <span>Cartões:</span>
             <span class="red-neon">-${formatCurrency(m.cardBills.reduce((sum, c) => sum + c.amount, 0))}</span>
           </div>
           ${(m.variableExpenses || 0) > 0 ? `
-          <div class="forecast-val-row" style="margin-bottom: 2px;">
+          <div class="forecast-val-row">
             <span>Débito/Pix:</span>
             <span class="red-neon">-${formatCurrency(m.variableExpenses)}</span>
           </div>` : ''}
           ${subtotalsHtml}
         </div>
         <div class="forecast-card-sobra">
-          <span class="sobra-label">Sobra do Mês:</span>
+          <span class="sobra-label">Sobra:</span>
           <span class="sobra-val ${m.netSurplus >= 0 ? 'green-neon' : 'red-neon'}">
             ${m.netSurplus >= 0 ? '+' : ''}${formatCurrency(m.netSurplus)}
           </span>
         </div>
         <div class="forecast-card-projected">
-          Projeção: <span class="${m.projectedBalance >= 0 ? 'green-neon' : 'red-neon'}">${formatCurrency(m.projectedBalance)}</span>
+          <span>Projeção:</span>
+          <span class="${m.projectedBalance >= 0 ? 'green-neon' : 'red-neon'}" style="font-weight:700;">${formatCurrency(m.projectedBalance)}</span>
         </div>
       </div>
     `;
   }).join('');
 
-  // Adicionar eventos de clique nos cards de previsão para carregar detalhamento inline
+  // Adicionar eventos de clique nos cards de previsão para carregar detalhamento inline e sincronizar Bento Analytics
   const cards = document.querySelectorAll('.forecast-card');
   cards.forEach(card => {
     card.addEventListener('click', () => {
-      // Remover realces anteriores
-      cards.forEach(c => c.style.borderColor = 'rgba(168, 85, 247, 0.15)');
-      // Adicionar borda verde neon no card ativo
-      card.style.borderColor = 'var(--neon-green)';
-      
-      const idx = parseInt(card.getAttribute('data-month-index'));
+      const idx = parseInt(card.getAttribute('data-month-index'), 10);
+      state.selectedMonthIdx = idx;
+      cards.forEach((c, i) => c.classList.toggle('is-selected', i === idx));
       renderMonthlyDetail(state.forecast[idx]);
+      if (typeof window.renderFernlyDashboardWidgets === 'function') {
+        window.renderFernlyDashboardWidgets();
+      }
     });
   });
 
@@ -1449,10 +1452,14 @@ function renderDashboard() {
   try { renderDiagnostic(); } catch (e) { console.warn('renderDiagnostic falhou:', e); }
   try { renderTransactionsTable(); } catch (e) { console.warn('renderTransactionsTable falhou:', e); }
 
-  // Selecionar o primeiro mês por padrão e renderizar detalhes inline
-  if (cards.length > 0) {
-    cards[0].style.borderColor = 'var(--neon-green)';
-    try { renderMonthlyDetail(state.forecast[0]); } catch (e) { console.warn('renderMonthlyDetail falhou:', e); }
+  // Selecionar o mês ativo e atualizar módulos Fernly
+  const activeIdx = Math.min(state.forecast.length - 1, Math.max(0, state.selectedMonthIdx || 0));
+  if (cards[activeIdx]) {
+    cards[activeIdx].classList.add('is-selected');
+    try { renderMonthlyDetail(state.forecast[activeIdx]); } catch (e) { console.warn('renderMonthlyDetail falhou:', e); }
+  }
+  if (typeof window.renderFernlyViews === 'function') {
+    try { window.renderFernlyViews(); } catch (e) { console.warn('renderFernlyViews falhou:', e); }
   }
 }
 
@@ -2143,7 +2150,7 @@ function renderMonthlyDetail(monthData) {
   ];
 
   if (allFixed.length === 0) {
-    fixedTbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--text-muted);">Sem lançamentos recorrentes.</td></tr>`;
+    fixedTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted);">Sem lançamentos recorrentes.</td></tr>`;
   } else {
     fixedTbody.innerHTML = allFixed.map(f => {
       const catIdNum = f.category_id || f.categoryId;
@@ -2174,12 +2181,22 @@ function renderMonthlyDetail(monthData) {
         }
       }
 
+      const fullFixed = (state.fixedItems || []).find(item => Number(item.id) === Number(f.id)) || f;
+      const sourceBadgeHtml = typeof window.getFixedSourceBadgeHtml === 'function'
+        ? window.getFixedSourceBadgeHtml(fullFixed)
+        : '<span class="fy-badge fy-badge-neutral">Conta</span>';
+      const durBadgeHtml = typeof window.getFixedDurationInfo === 'function'
+        ? window.getFixedDurationInfo(fullFixed, monthData.year, monthData.month).badgeHtml
+        : '<span class="fy-badge fy-badge-neutral">∞ Contínua</span>';
+
       return `
         <tr>
           <td style="font-weight: 500;">${cleanDescription(f.description)}</td>
           <td>Dia ${f.dayOfMonth}</td>
+          <td>${sourceBadgeHtml}</td>
+          <td>${durBadgeHtml}</td>
           <td>
-            <span class="badge-category" style="background: ${f.type === 'income' ? 'rgba(57, 255, 20, 0.1)' : 'rgba(255, 59, 48, 0.1)'}; color: ${f.type === 'income' ? 'var(--neon-green)' : 'var(--neon-red)'}; border: 1px solid ${f.type === 'income' ? 'rgba(57, 255, 20, 0.2)' : 'rgba(255, 59, 48, 0.2)'}">
+            <span class="fy-badge ${f.type === 'income' ? 'fy-badge-ok' : 'fy-badge-rose'}">
               ${f.type === 'income' ? 'Receita' : 'Despesa'}
             </span>
           </td>
@@ -2304,16 +2321,18 @@ function renderAdminTables() {
     const cardsTbody = document.getElementById('admin-cards-tbody');
     if (cardsTbody) {
       if (state.cards.length === 0) {
-        cardsTbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 15px;">Nenhum cartão de crédito cadastrado.</td></tr>`;
+        cardsTbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 15px;">Nenhum cartão de crédito cadastrado.</td></tr>`;
       } else {
         cardsTbody.innerHTML = state.cards.map(c => {
           const accIdNum = c.account_id || c.accountId;
           const acc = state.lookupMaps.accounts.get(accIdNum);
+          const limitNum = parseFloat(c.credit_limit || 0);
           return `
             <tr>
               <td style="font-weight: 500;">${c.name}</td>
               <td>Dia ${c.closing_day || c.closingDay}</td>
               <td>Dia ${c.due_day || c.dueDay}</td>
+              <td class="tabular-nums">${limitNum > 0 ? formatCurrency(limitNum) : '<span style="color:var(--text-muted);">Não definido</span>'}</td>
               <td>${acc ? acc.name : 'Desconhecida'}</td>
               <td>
                 <button class="btn-edit" onclick="editCard(${c.id})" aria-label="Editar cartão ${c.name}" title="Editar"><i data-lucide="edit-3" style="width: 16px; height: 16px;"></i></button>
@@ -2368,35 +2387,35 @@ function renderAdminTables() {
     const fixedTbody = document.getElementById('admin-fixed-tbody');
     if (fixedTbody) {
       if (state.fixedItems.length === 0) {
-        fixedTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 15px;">Nenhum item fixo cadastrado.</td></tr>`;
+        fixedTbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 15px;">Nenhum item fixo cadastrado.</td></tr>`;
       } else {
+        const nowRef = new Date();
         fixedTbody.innerHTML = state.fixedItems.map(f => {
-          const accIdNum = f.account_id || f.accountId;
-          const cardIdNum = f.card_id || f.cardId;
           const catIdNum = f.category_id || f.categoryId;
-          const acc = state.lookupMaps.accounts.get(accIdNum);
-          const card = state.lookupMaps.cards.get(cardIdNum);
           const cat = state.lookupMaps.categories.get(catIdNum);
           const catBadge = cat ? `<span class="badge-category" style="background-color: ${cat.color}22; color: ${cat.color}; border: 1px solid ${cat.color}44;">${cat.name}</span>` : '<span style="color: var(--text-muted); font-size: 0.8rem;">-</span>';
           
-          // Nome da origem (Conta ou Cartão)
-          const sourceLabel = card 
-            ? `<i data-lucide="credit-card" style="width: 12px; height: 12px; color: var(--neon-purple); vertical-align: middle; display: inline-block; margin-right: 4px;"></i>${card.name}` 
-            : (acc ? `<i data-lucide="wallet" style="width: 12px; height: 12px; color: var(--neon-green); vertical-align: middle; display: inline-block; margin-right: 4px;"></i>${acc.name}` : 'Desconhecida');
+          const sourceLabel = typeof window.getFixedSourceBadgeHtml === 'function'
+            ? window.getFixedSourceBadgeHtml(f)
+            : 'Desconhecida';
+          const durLabel = typeof window.getFixedDurationInfo === 'function'
+            ? window.getFixedDurationInfo(f, nowRef.getFullYear(), nowRef.getMonth()).badgeHtml
+            : '<span class="fy-badge fy-badge-neutral">∞ Contínua</span>';
 
           return `
             <tr>
               <td style="font-weight: 500;">${f.description}</td>
-              <td>${formatCurrency(f.amount)}</td>
+              <td class="tabular-nums">${formatCurrency(f.amount)}</td>
               <td>Dia ${f.day_of_month || f.dayOfMonth}</td>
               <td>
-                <span class="badge-category" style="background: ${f.type === 'income' ? 'rgba(57, 255, 20, 0.1)' : 'rgba(255, 59, 48, 0.1)'}; color: ${f.type === 'income' ? 'var(--neon-green)' : 'var(--neon-red)'}; border: 1px solid ${f.type === 'income' ? 'rgba(57, 255, 20, 0.2)' : 'rgba(255, 59, 48, 0.2)'}">
+                <span class="fy-badge ${f.type === 'income' ? 'fy-badge-ok' : 'fy-badge-rose'}">
                   ${f.type === 'income' ? 'Receita' : 'Despesa'}
                 </span>
               </td>
               <td>${catBadge}</td>
               <td>${sourceLabel}</td>
-              <td>
+              <td>${durLabel}</td>
+              <td style="white-space:nowrap;">
                 <button class="btn-edit" onclick="editFixed(${f.id})" aria-label="Editar item fixo ${f.description}" title="Editar"><i data-lucide="edit-3" style="width: 16px; height: 16px;"></i></button>
                 <button class="btn-delete" onclick="deleteFixed(${f.id})" aria-label="Excluir item fixo ${f.description}" title="Excluir"><i data-lucide="trash-2" style="width: 16px; height: 16px;"></i></button>
               </td>
@@ -3135,15 +3154,27 @@ function editCard(id) {
   document.getElementById('card-closing').value = c.closing_day || c.closingDay;
   document.getElementById('card-due').value = c.due_day || c.dueDay;
   document.getElementById('card-account').value = accIdNum;
+  const limitEl = document.getElementById('card-limit');
+  if (limitEl) limitEl.value = c.credit_limit ? c.credit_limit : '';
 
   document.getElementById('card-form-title').textContent = 'Editar Cartão de Crédito';
   document.getElementById('clear-card-form-btn').classList.remove('hide');
   state.editingEntity = { type: 'card', id: c.id };
+
+  // Se foi chamado a partir de outra aba (ex: Cartões), navegar para Admin > Cartões
+  if (state.activeTab !== 'admin') {
+    switchTabWithoutReload('admin');
+    const tabBtn = document.querySelector('.admin-tab-btn[data-admin-tab="admin-cards"]');
+    if (tabBtn) tabBtn.click();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 }
 
 function clearCardForm() {
   document.getElementById('card-id').value = '';
   document.getElementById('card-form').reset();
+  const limitEl = document.getElementById('card-limit');
+  if (limitEl) limitEl.value = '';
   document.getElementById('card-form-title').textContent = 'Cadastrar Novo Cartão';
   document.getElementById('clear-card-form-btn').classList.add('hide');
   state.editingEntity = { type: null, id: null };
@@ -3175,9 +3206,26 @@ function editFixed(id) {
     }
   }
 
+  const modeEl = document.getElementById('fixed-recurrence-mode');
+  const startEl = document.getElementById('fixed-start-month');
+  const durEl = document.getElementById('fixed-duration-months');
+  const modeVal = f.recurrence_mode === 'limited' ? 'limited' : 'indefinite';
+  if (modeEl) modeEl.value = modeVal;
+  if (startEl) startEl.value = f.start_month || '';
+  if (durEl) durEl.value = f.duration_months || '';
+  if (typeof window.toggleFixedDurationFields === 'function') window.toggleFixedDurationFields(modeVal);
+
   document.getElementById('fixed-form-title').textContent = 'Editar Receita/Despesa Fixa';
   document.getElementById('clear-fixed-form-btn').classList.remove('hide');
   state.editingEntity = { type: 'fixed', id: f.id };
+
+  // Se foi chamado a partir de outra aba (ex: Despesas Fixas), navegar para Admin > Contas Fixas
+  if (state.activeTab !== 'admin') {
+    switchTabWithoutReload('admin');
+    const tabBtn = document.querySelector('.admin-tab-btn[data-admin-tab="admin-fixed"]');
+    if (tabBtn) tabBtn.click();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 }
 
 function clearFixedForm() {
@@ -3185,6 +3233,9 @@ function clearFixedForm() {
   document.getElementById('fixed-form').reset();
   document.getElementById('fixed-category').value = '';
   document.getElementById('fixed-tag').value = '';
+  const modeEl = document.getElementById('fixed-recurrence-mode');
+  if (modeEl) modeEl.value = 'indefinite';
+  if (typeof window.toggleFixedDurationFields === 'function') window.toggleFixedDurationFields('indefinite');
   document.getElementById('fixed-form-title').textContent = 'Nova Receita/Despesa Fixa';
   document.getElementById('clear-fixed-form-btn').classList.add('hide');
   state.editingEntity = { type: null, id: null };
@@ -3681,9 +3732,16 @@ document.querySelectorAll('.nav-link').forEach(btn => {
 
     if (tabName === 'dashboard') {
       loadAllData();
+    } else if (tabName === 'cards' && typeof window.renderCardsView === 'function') {
+      window.renderCardsView();
+    } else if (tabName === 'fixed' && typeof window.renderFixedView === 'function') {
+      window.renderFixedView();
+    } else if (tabName === 'calendar' && typeof window.renderCalendarView === 'function') {
+      window.renderCalendarView();
     } else if (tabName === 'ai-agent') {
       renderAiAgentTab();
     }
+    if (typeof window.syncMobileTabBar === 'function') window.syncMobileTabBar(tabName);
   });
 });
 
@@ -3944,6 +4002,10 @@ function switchTabWithoutReload(tabName) {
   });
   state.activeTab = tabName;
   updateSidebarVisibility();
+  if (tabName === 'cards' && typeof window.renderCardsView === 'function') window.renderCardsView();
+  if (tabName === 'fixed' && typeof window.renderFixedView === 'function') window.renderFixedView();
+  if (tabName === 'calendar' && typeof window.renderCalendarView === 'function') window.renderCalendarView();
+  if (typeof window.syncMobileTabBar === 'function') window.syncMobileTabBar(tabName);
 }
 
 // Submit Novo Lançamento
@@ -4225,9 +4287,11 @@ document.getElementById('card-form').addEventListener('submit', async (e) => {
   const closingDay = parseInt(document.getElementById('card-closing').value);
   const dueDay = parseInt(document.getElementById('card-due').value);
   const accountId = parseInt(document.getElementById('card-account').value);
+  const limitRaw = document.getElementById('card-limit') ? document.getElementById('card-limit').value : '';
+  const creditLimit = limitRaw !== '' ? Math.max(0, parseFloat(limitRaw) || 0) : 0;
 
   try {
-    const payload = { name, closing_day: closingDay, due_day: dueDay, account_id: accountId };
+    const payload = { name, closing_day: closingDay, due_day: dueDay, account_id: accountId, credit_limit: creditLimit };
     if (id) {
       const { error } = await state.supabase.from('cards').update(payload).eq('id', id);
       if (error) throw error;
@@ -4265,6 +4329,9 @@ document.getElementById('fixed-form').addEventListener('submit', async (e) => {
   try {
     const tagIdVal = document.getElementById('fixed-tag').value;
     const tagId = tagIdVal ? parseInt(tagIdVal) : null;
+    const recMode = (document.getElementById('fixed-recurrence-mode') && document.getElementById('fixed-recurrence-mode').value) === 'limited' ? 'limited' : 'indefinite';
+    const startMonthVal = document.getElementById('fixed-start-month') ? document.getElementById('fixed-start-month').value : '';
+    const durMonthsVal = document.getElementById('fixed-duration-months') ? parseInt(document.getElementById('fixed-duration-months').value, 10) : null;
 
     const payload = {
       description,
@@ -4274,7 +4341,10 @@ document.getElementById('fixed-form').addEventListener('submit', async (e) => {
       account_id: accountId,
       card_id: cardId,
       category_id: categoryId ? parseInt(categoryId) : null,
-      tag_id: tagId
+      tag_id: tagId,
+      recurrence_mode: recMode,
+      start_month: recMode === 'limited' ? (startMonthVal || null) : null,
+      duration_months: recMode === 'limited' && durMonthsVal > 0 ? durMonthsVal : null
     };
 
     if (id) {
@@ -6792,7 +6862,7 @@ function applyTheme(theme) {
   localStorage.setItem('familymoney_theme', theme);
   const textEl = document.getElementById('theme-toggle-text');
   if (textEl) {
-    textEl.textContent = theme === 'apple' ? 'Modo Apple' : 'Modo Escuro';
+    textEl.textContent = theme === 'apple' ? 'Modo Claro' : 'Modo Escuro';
   }
   // Re-renderizar dinamicamente o gráfico com os contrastes e gradientes do tema ativo
   if (state.trendChart && typeof renderChart === 'function') {
